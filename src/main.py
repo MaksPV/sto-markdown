@@ -28,7 +28,7 @@ from inputs import extract_inputs
 from links import validate_links
 from references import install_references
 from typography import normalize_dashes
-from forms import add_fields, form, load_fields, stamps
+from forms import PDF_PARTS, add_fields, form, load_fields, stamps
 
 BASE_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = BASE_DIR.parent
@@ -46,6 +46,8 @@ def parse_args():
     parser.add_argument("-o", "--output", type=str, default=None,
                         help="Выходной файл PDF (по умолчанию: <имя_входного>.pdf)")
     parser.add_argument("--base-dir", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--pdf-parts", nargs="+", choices=PDF_PARTS, help=argparse.SUPPRESS)
+    parser.add_argument("--split-pdf", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--preview-map", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--css", type=str, default=None, help="Пользовательский CSS файл")
     parser.add_argument("--toc", action=argparse.BooleanOptionalAction,
@@ -63,7 +65,16 @@ def parse_args():
     parser.add_argument("--no-hyphens", action="store_true", help="Отключить переносы слов")
 
     args = parser.parse_args()
-    if args.assignment_duplex and not (args.full or args.assignment_page):
+    if args.pdf_parts is None:
+        args.pdf_parts = []
+        if args.full or args.title_page:
+            args.pdf_parts.append("title")
+        if args.full or args.assignment_page:
+            args.pdf_parts.append("assignment")
+        args.pdf_parts.append("note")
+    if args.split_pdf and not args.output:
+        parser.error("--split-pdf требует папку вывода через -o")
+    if args.assignment_duplex and "assignment" not in args.pdf_parts:
         parser.error("--assignment-duplex требует --full или --assignment-page")
     if args.page_offset < 0:
         parser.error("--page-offset должен быть неотрицательным")
@@ -208,34 +219,47 @@ def main():
     base = args.base_dir.resolve() if args.base_dir else path.parent
     output = args.output or path.with_suffix(".pdf")
     fonts = FontConfiguration()
-    front = []
-    for assignment, enabled in [(False, args.title_page), (True, args.assignment_page)]:
-        if enabled or args.full:
-            document = render(form(fields, questions, assignment=assignment, duplex=args.assignment_duplex),
-                              (STYLES_DIR / "forms.css").read_text(encoding="utf-8"),
-                              str(base), fonts)
-            if not assignment and len(document.pages) != 1:
-                raise SystemExit("Титульный лист не помещается на одну страницу. Сократите поля.")
-            if assignment and args.assignment_duplex and len(document.pages) != 2:
-                raise SystemExit("Задание не помещается на двух сторонах листа. Сократите поля.")
-            front.extend(document.pages)
+    documents = {}
+    front_count = 0
+    for part in ("title", "assignment"):
+        if part not in args.pdf_parts:
+            continue
+        assignment = part == "assignment"
+        document = render(form(fields, questions, assignment=assignment, duplex=args.assignment_duplex),
+                          (STYLES_DIR / "forms.css").read_text(encoding="utf-8"),
+                          str(base), fonts)
+        if not assignment and len(document.pages) != 1:
+            raise SystemExit("Титульный лист не помещается на одну страницу. Сократите поля.")
+        if assignment and args.assignment_duplex and len(document.pages) != 2:
+            raise SystemExit("Задание не помещается на двух сторонах листа. Сократите поля.")
+        documents[part] = document
+        front_count += len(document.pages)
 
-    try:
-        body = md_to_html(text, args.toc, args.svg_dir, sources, args.strict_refs)
-        validate_links(body, base, args.check_urls)
-    except ValueError as exc:
-        raise SystemExit(f"Ошибка в {path.name}: {exc}") from exc
-    body = render_mermaid_blocks(body)
-    css = load_css(args.css or STYLES_DIR / "tgtu_style_framed.css",
-                   args.font_family, args.no_hyphens)
-    css += (STYLES_DIR / "stamps.css").read_text(encoding="utf-8")
-    css += f"\n@page:first {{ counter-reset: page {args.page_offset + len(front)}; }}"
-    note = render(stamps(fields) + body, css, str(base), fonts)
-    note.copy(front + note.pages).write_pdf(output)
+    if "note" in args.pdf_parts:
+        try:
+            body = md_to_html(text, args.toc, args.svg_dir, sources, args.strict_refs)
+            validate_links(body, base, args.check_urls)
+        except ValueError as exc:
+            raise SystemExit(f"Ошибка в {path.name}: {exc}") from exc
+        body = render_mermaid_blocks(body)
+        css = load_css(args.css or STYLES_DIR / "tgtu_style_framed.css",
+                       args.font_family, args.no_hyphens)
+        css += (STYLES_DIR / "stamps.css").read_text(encoding="utf-8")
+        css += f"\n@page:first {{ counter-reset: page {args.page_offset + front_count}; }}"
+        note = render(stamps(fields) + body, css, str(base), fonts)
+        documents["note"] = note
+
+    if args.split_pdf:
+        for part, document in documents.items():
+            document.write_pdf(Path(output) / f"{part}.pdf")
+    else:
+        pages = [page for document in documents.values() for page in document.pages]
+        document = next(reversed(documents.values()))
+        document.copy(pages).write_pdf(output)
     if args.preview_map:
         from preview_map import positions
         try:
-            anchors = positions(text, note.pages, len(front))
+            anchors = positions(text, documents["note"].pages, front_count) if "note" in documents else []
         except (AttributeError, TypeError):
             # Layout details can differ across WeasyPrint releases.
             anchors = []

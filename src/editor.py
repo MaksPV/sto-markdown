@@ -6,7 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import QFileSystemWatcher, QProcess, QTimer, Qt
-from PySide6.QtGui import QFontDatabase, QTextCursor
+from PySide6.QtGui import QKeySequence, QTextCursor
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import (
@@ -23,6 +23,9 @@ from editor_sources import Sources
 from editor_formula import Formula, formulas
 from editor_connections import Indicator
 from editor_sync import ScrollSync
+from editor_search import SearchBar
+from editor_highlight import MarkdownHighlighter
+from editor_export import ExportOptions, build_export, choose_targets, proposed_names
 from editor_project import MarkdownEdit, Project, attach, file_markup
 from md_document import markdown_path, read, write
 
@@ -60,15 +63,22 @@ class Editor(QMainWindow):
         self.edit.filesDropped.connect(self.files)
         self.project = Project(self)
         split.addWidget(self.project)
-        self.edit.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
-        self.edit.setStyleSheet("font-size:15px; padding:16px; border:0")
+        self.highlighter = MarkdownHighlighter(self.edit)
+        self.edit.setStyleSheet("padding:16px; border:0")
         self.edit.setPlaceholderText("Начните с заголовка или откройте файл Markdown…")
         self.pdf = QPdfDocument(self)
         self.view = QPdfView()
         self.view.setDocument(self.pdf)
         self.view.setPageMode(QPdfView.PageMode.MultiPage)
         self.view.setZoomMode(QPdfView.ZoomMode.FitToWidth)
-        split.addWidget(self.edit)
+        source_panel = QWidget()
+        source_layout = QVBoxLayout(source_panel)
+        source_layout.setContentsMargins(0, 0, 0, 0)
+        source_layout.setSpacing(0)
+        self.search = SearchBar(self.edit)
+        source_layout.addWidget(self.search)
+        source_layout.addWidget(self.edit, 1)
+        split.addWidget(source_panel)
         split.addWidget(self.view)
         split.setSizes([210, 510, 520])
         self.setStyleSheet("""
@@ -88,10 +98,12 @@ class Editor(QMainWindow):
         files.addSeparator()
         self.scroll_sync = ScrollSync(self)
         files.addWidget(self.scroll_sync)
+        self.add_edit_actions()
         self.flags = {}
         for label, flag in [("Бланки", "--full"), ("Содержание", "--toc"),
                             ("Проверка ссылок", "--strict-refs")]:
             box = QCheckBox(label)
+            box.setChecked(flag in ("--full", "--toc"))
             files.addWidget(box)
             box.toggled.connect(self.changed)
             self.flags[flag] = box
@@ -133,6 +145,22 @@ class Editor(QMainWindow):
         self.edit.textChanged.connect(self.changed)
         self.edit.modificationChanged.connect(self.title)
         self.title()
+        self.changed()
+
+    def add_edit_actions(self):
+        edit_menu = self.menuBar().addMenu("Правка")
+        for label, keys, slot in [
+            ("Найти…", QKeySequence.keyBindings(QKeySequence.StandardKey.Find), self.search.open_find),
+            ("Заменить…", QKeySequence.keyBindings(QKeySequence.StandardKey.Replace)
+             or ["Ctrl+H"], self.search.open_replace),
+            ("Следующее совпадение", ["F3"], self.search.navigate),
+            ("Предыдущее совпадение", ["Shift+F3"], self.search.previous),
+            ("Увеличить текст Markdown", ["Ctrl++", "Ctrl+="], lambda: self.edit.zoom_source(1)),
+            ("Уменьшить текст Markdown", ["Ctrl+-"], lambda: self.edit.zoom_source(-1)),
+            ("Сбросить размер текста Markdown", ["Ctrl+0"], self.edit.zoom_source),
+        ]:
+            action = edit_menu.addAction(label, slot)
+            action.setShortcuts([QKeySequence(key) for key in keys])
 
     def title(self):
         self.setWindowTitle(f"{self.path or 'Новый документ'}[*] — СТО")
@@ -505,7 +533,7 @@ class Editor(QMainWindow):
         self.ready = False
         self.scroll_sync.pause()
         text = self.edit.toPlainText()
-        if not text.strip():
+        if not text.strip() and not self.flags["--full"].isChecked():
             self.clear_preview()
             self.statusBar().showMessage("Пустой документ")
             return
@@ -586,21 +614,29 @@ class Editor(QMainWindow):
             self.preview_error(f"Не удалось открыть PDF\n{folder / 'preview.pdf'}")
 
     def export(self):
-        if not getattr(self, "ready", False):
-            return self.error("Дождитесь успешной сборки PDF.")
-        name = QFileDialog.getSaveFileName(self, "Экспорт", str(self.path.with_suffix(".pdf"))
-                                           if self.path else "result.pdf", "PDF (*.pdf)")[0]
-        if name:
-            try:
-                target = Path(name)
-                if target.suffix.lower() != ".pdf":
-                    raise ValueError("Укажите расширение .pdf")
-                if target.is_symlink() or not self.ready:
-                    raise ValueError("Проверьте путь и актуальность PDF.")
-                target.write_bytes((Path(self.preview.name) / "preview.pdf").read_bytes())
-                self.statusBar().showMessage(f"Сохранено • {target}")
-            except (OSError, ValueError) as exc:
-                self.error(exc)
+        text = self.edit.toPlainText()
+        base = self.path.parent if self.path else Path.cwd()
+        try:
+            names = proposed_names(text)
+            options = ExportOptions(self)
+            accepted = options.exec()
+            parts = options.selected()
+            split = options.separate.isChecked()
+            options.deleteLater()
+            if not accepted:
+                return
+            targets = choose_targets(self, base, names, parts, split)
+            if not targets:
+                return
+            flags = ["--toc" if self.flags["--toc"].isChecked() else "--no-toc"]
+            if self.flags["--strict-refs"].isChecked():
+                flags.append("--strict-refs")
+            if build_export(self, CONVERTER, text, base, flags, parts, targets):
+                result = next(iter(targets.values()))
+                message = str(result) if len(targets) == 1 else f"{len(targets)} PDF • {result.parent}"
+                self.statusBar().showMessage(f"Сохранено • {message}")
+        except (OSError, ValueError) as exc:
+            self.error(exc)
 
     def closeEvent(self, event):
         if not self.discard():

@@ -27,6 +27,7 @@ class EditorTest(unittest.IsolatedAsyncioTestCase):
             path = Path(directory) / "тест.md"
             path.write_text("# Глава\n\nТекст", encoding="utf-8")
             window = Editor()
+            window.flags["--full"].setChecked(False)
             window.open_path(path)
             from unittest.mock import patch
             from mcp_config import configure, settings
@@ -104,6 +105,8 @@ class WorkspaceTest(unittest.TestCase):
     def setUp(self):
         self.window = Editor()
         self.window.watch.stop()
+        self.assertTrue(self.window.flags["--full"].isChecked())
+        self.window.flags["--full"].setChecked(False)
 
     def tearDown(self):
         self.window.edit.document().setModified(False)
@@ -298,6 +301,125 @@ class WorkspaceTest(unittest.TestCase):
             wait_until(lambda: shows("Черновик"))
             self.assertIn("Черновик", editor.edit.toPlainText())
             self.assertEqual(path.read_text(), "# Глава\n\nИзменения")
+
+    def test_search_shortcuts_and_replace_undo(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QKeySequence, QTextCursor
+
+        editor = self.window
+        editor.show()
+        source = "🐈 Текст текст\n\nЕщё текст"
+        editor.edit.setPlainText(source)
+        editor.edit.moveCursor(QTextCursor.MoveOperation.Start)
+        editor.edit.setFocus()
+        QTest.qWait(20)
+        QTest.keySequence(editor.edit, QKeySequence(QKeySequence.StandardKey.Find))
+        self.assertTrue(editor.search.query.hasFocus())
+        editor.search.query.setText("текст")
+        editor.search.search_from_cursor()
+        self.assertEqual(editor.edit.textCursor().selectedText(), "Текст")
+        QTest.keyClick(editor.search.query, Qt.Key.Key_F3, Qt.KeyboardModifier.ShiftModifier)
+        self.assertGreater(editor.edit.textCursor().selectionStart(), 15)
+        QTest.keyClick(editor.search.query, Qt.Key.Key_F3)
+        self.assertEqual(editor.edit.textCursor().selectionStart(), 3)
+        QTest.keyClick(editor.search.query, Qt.Key.Key_Escape)
+        self.assertFalse(editor.search.isVisible())
+        replace_key = QKeySequence(QKeySequence.StandardKey.Replace)
+        QTest.keySequence(editor.edit, replace_key if not replace_key.isEmpty() else QKeySequence("Ctrl+H"))
+        self.assertTrue(editor.search.replacement_row.isVisible())
+        editor.search.query.setText("текст")
+        editor.search.match_case.setChecked(True)
+        editor.search.replacement.setText("текст+")
+        editor.search.replace_all()
+        self.assertEqual(editor.edit.toPlainText(), "🐈 Текст текст+\n\nЕщё текст+")
+        editor.edit.undo()
+        self.assertEqual(editor.edit.toPlainText(), source)
+
+    def test_markdown_highlight_and_source_zoom(self):
+        from PySide6.QtGui import QKeySequence
+
+        editor = self.window
+        editor.show()
+        editor.edit.setFocus()
+        source = "# Заголовок\n\n```sto-flow\n# строка кода\n```\nобычный текст"
+        editor.edit.setPlainText(source)
+        editor.highlighter.rehighlight()
+        document = editor.edit.document()
+        self.assertTrue(document.firstBlock().layout().formats())
+        self.assertGreater(document.findBlockByNumber(3).userState(), 0)
+        self.assertFalse(document.lastBlock().layout().formats())
+        QTest.qWait(20)
+        size = editor.edit.font().pointSize()
+        QTest.keySequence(editor.edit, QKeySequence("Ctrl+="))
+        self.assertEqual(editor.edit.font().pointSize(), size + 1)
+        QTest.keySequence(editor.edit, QKeySequence("Ctrl+0"))
+        self.assertEqual(editor.edit.font().pointSize(), size)
+        self.assertEqual(editor.edit.toPlainText(), source)
+
+    def test_export_selected_pdf_parts(self):
+        from unittest.mock import patch
+        from PySide6.QtCore import QTimer
+        from PySide6.QtPdf import QPdfDocument
+
+        editor = self.window
+        editor.flags["--full"].setChecked(True)
+        editor.edit.setPlainText(
+            '```sto-metadata\n{"doc_designation": "ТГТУ.09.03.01.999 КР ТЭ-ПЗ"}\n```\n\n# Глава\n\nПример.')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            editor.render()
+            for _ in range(250):
+                QTest.qWait(40)
+                if editor.ready:
+                    break
+            self.assertTrue(editor.ready, editor.statusBar().toolTip())
+            self.assertIn("КУРСОВАЯ", editor.pdf.getAllText(0).text())
+            self.assertIn("ЗАДАНИЕ", editor.pdf.getAllText(1).text())
+
+            def select_separate():
+                options = self.app.activeModalWidget()
+                options.separate.setChecked(True)
+                options.accept()
+
+            def targets(parent, base, names, parts, split):
+                return {part: root / names[part] for part in parts}
+
+            QTimer.singleShot(0, select_separate)
+            with patch("editor.choose_targets", side_effect=targets) as choose:
+                editor.export()
+            _, _, names, parts, split = choose.call_args.args
+            self.assertTrue(split)
+            self.assertEqual(parts, ["title", "assignment", "note"])
+            expected = {"title": ("ТЛ", "КУРСОВАЯ"), "assignment": ("ЗД", "ЗАДАНИЕ"),
+                        "note": ("ПЗ", "ГЛАВА")}
+            for part, (suffix, marker) in expected.items():
+                with self.subTest(part=part):
+                    self.assertEqual(names[part], f"ТГТУ.09.03.01.999 КР ТЭ-{suffix}.pdf")
+                    pdf = QPdfDocument()
+                    self.assertEqual(pdf.load(str(root / names[part])), QPdfDocument.Error.None_)
+                    try:
+                        self.assertIn(marker, pdf.getAllText(pdf.pageCount() - 1).text())
+                    finally:
+                        pdf.close()
+
+            def select_forms():
+                options = self.app.activeModalWidget()
+                options.parts["note"].setChecked(False)
+                options.accept()
+
+            combined = root / "forms.pdf"
+            QTimer.singleShot(0, select_forms)
+            with patch("editor.choose_targets", return_value={"combined": combined}) as choose:
+                editor.export()
+            self.assertEqual(choose.call_args.args[-2:], (["title", "assignment"], False))
+            pdf = QPdfDocument()
+            self.assertEqual(pdf.load(str(combined)), QPdfDocument.Error.None_)
+            try:
+                self.assertEqual(pdf.pageCount(), 2)
+                self.assertIn("КУРСОВАЯ", pdf.getAllText(0).text())
+                self.assertIn("ЗАДАНИЕ", pdf.getAllText(1).text())
+            finally:
+                pdf.close()
 
     def test_formula_insert_and_edit(self):
         from PySide6.QtCore import QTimer

@@ -94,3 +94,38 @@ class CoursePDF(unittest.TestCase):
         self.assertIn("ВВЕДЕНИЕ", intro)
         self.assertIn("Листов", intro)
         self.assertIn("ВЫВОДЫ", last)
+
+
+class CodeStyle(unittest.TestCase):
+    def test_inline_and_block_code_styles(self):
+        from main import md_to_html, render, STYLES_DIR
+        from weasyprint.text.fonts import FontConfiguration
+
+        html = md_to_html("Текст с `inline_marker`.\n\n```python\nblock_marker = 1\n```")
+        # Python-Markdown adds a wrapper instead when Pygments is installed.
+        html += '<div class="codehilite"><pre><code>wrapped_marker</code></pre></div>'
+        css = (STYLES_DIR / "tgtu_style_framed.css").read_text(encoding="utf-8")
+        page = render(html, css, str(ROOT), FontConfiguration()).pages[0]
+        boxes = list(page._page_box.descendants())
+
+        def text(value):
+            return next(box for box in boxes if getattr(box, "text", "") == value)
+
+        inline = text("inline_marker")
+        self.assertEqual(inline.style["font_family"], text("Текст с ").style["font_family"])
+        self.assertEqual(inline.style["font_style"], "italic")
+        inline_box = next(box for box in boxes if inline in getattr(box, "children", ()))
+        self.assertEqual(inline_box.border_top_width, 0)
+        self.assertEqual(inline_box.style["background_color"].alpha, 0)
+        for marker in ("block_marker", "wrapped_marker"):
+            box = next(item for item in boxes if getattr(item, "text", "").startswith(marker))
+            self.assertEqual(box.style["font_family"][0], "Consolas")
+            self.assertAlmostEqual(box.style["font_size"], 10 * 96 / 72)
+            self.assertEqual(box.style["font_style"], "normal")
+
+        framed = [box for box in boxes if box.element is not None
+                  and box.element.get("class") == "codehilite"
+                  and getattr(box, "border_top_width", 0) > 0]
+        self.assertEqual(len(framed), 2)
+        for box in framed:
+            self.assertEqual(box.style["background_color"].alpha, 0)

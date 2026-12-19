@@ -6,6 +6,14 @@ import re
 
 
 
+DEFAULT_DESIGNATION = "ТГТУ.XX.XX.XX.XX.ХХХ КР ТЭ"
+PDF_PARTS = {
+    "title": ("Титульный лист", "ТЛ"),
+    "assignment": ("Задание", "ЗД"),
+    "note": ("Пояснительная записка", "ПЗ"),
+}
+
+
 FIELDS = {
     "doc_designation": "Обозначение работы или документа",
     "doc_title": "Наименование документа",
@@ -56,7 +64,7 @@ def load_fields(args, embedded):
             data[key] = (getattr(args, key) or data.get(key, "")).strip()
     data["year"] = data["year"] or str(date.today().year)
     data["doc_title"] = data["doc_title"] or "Пояснительная записка"
-    designation = data["doc_designation"] or "ТГТУ.XX.XX.XX.XX.ХХХ КР ТЭ"
+    designation = data["doc_designation"] or DEFAULT_DESIGNATION
     match = re.search(r"\s+(ТЭ|ДЭ)(?:-(?:ПЗ|ТЛ|ЗД))?$", designation)
     data["work"] = designation[:match.start()] if match else designation
     data["code"] = data["work"] + " " + (match[1] if match else "ТЭ")

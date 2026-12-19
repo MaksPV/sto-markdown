@@ -273,21 +273,19 @@ a, .text-blue, .text-red, .text-yellow, .text-gray { color: black; }
 /* Код */
 pre,
 .codehilite {
+    font-family: Consolas, 'Liberation Mono', monospace;
+    font-size: 10pt;
+    font-style: normal;
+    line-height: 1.35;
     text-indent: 0;
     text-align: left;
     margin: 1em 0;
     padding: 4mm 5mm;
     border: 0.5pt solid black;
-    background: #f7f7f7;
+    background: transparent;
     white-space: pre-wrap;
     page-break-inside: avoid;
     overflow-wrap: anywhere;
-}
-
-pre {
-    font-family: 'Courier New', monospace;
-    font-size: 12pt;
-    line-height: 1.35;
 }
 
 .codehilite pre {
@@ -298,17 +296,14 @@ pre {
 }
 
 code {
-    font-family: 'Courier New', monospace;
-    font-size: 12pt;
+    font-family: inherit;
+    font-size: inherit;
+    font-style: italic;
     text-indent: 0;
-    white-space: pre-wrap;
 }
 
-p code,
-li code {
-    background: #f0f0f0;
-    padding: 0 1mm;
-    border: 0.3pt solid #d0d0d0;
+pre code {
+    font-style: inherit;
 }
 
 /* Схемы и приложения А–В */

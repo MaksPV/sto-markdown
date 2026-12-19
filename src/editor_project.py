@@ -5,6 +5,7 @@ import shutil
 from urllib.parse import quote
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
     QAbstractItemView, QFileDialog, QFileSystemModel, QLabel, QPlainTextEdit,
     QPushButton, QTreeView, QVBoxLayout, QWidget,
@@ -52,6 +53,34 @@ def file_markup(root, path):
 
 class MarkdownEdit(QPlainTextEdit):
     filesDropped = Signal(list)
+    zoomChanged = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.source_font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
+        self.source_font.setPointSize(11)
+        self.setFont(self.source_font)
+        self.wheel_steps = 0
+
+    def zoom_source(self, steps=0):
+        size = min(36, max(7, self.font().pointSize() + steps)) if steps else self.source_font.pointSize()
+        font = self.font()
+        if font.pointSize() != size:
+            font.setPointSize(size)
+            self.setFont(font)
+            self.zoomChanged.emit()
+
+    def wheelEvent(self, event):
+        if event.modifiers() & Qt.ControlModifier and event.angleDelta().y():
+            self.wheel_steps += event.angleDelta().y()
+            while abs(self.wheel_steps) >= 120:
+                step = 1 if self.wheel_steps > 0 else -1
+                self.wheel_steps -= step * 120
+                self.zoom_source(step)
+            event.accept()
+        else:
+            super().wheelEvent(event)
+
 
     def canInsertFromMimeData(self, data):
         return data.hasUrls() or super().canInsertFromMimeData(data)
