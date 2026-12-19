@@ -299,6 +299,50 @@ class WorkspaceTest(unittest.TestCase):
             self.assertIn("Черновик", editor.edit.toPlainText())
             self.assertEqual(path.read_text(), "# Глава\n\nИзменения")
 
+    def test_formula_insert_and_edit(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtGui import QTextCursor
+        from editor_formula import formulas
+        from main import md_to_html
+
+        editor = self.window
+        editor.edit.setPlainText("# Расчёт\n")
+        editor.edit.moveCursor(QTextCursor.End)
+        checks = []
+
+        def insert_formula():
+            dialog = self.app.activeModalWidget()
+            dialog.key.setText("rate")
+            dialog.expression.setPlainText(
+                'v = <span class="frac"><span>s</span><span>t<sub>1</sub></span></span>')
+            dialog.refresh()
+            checks.append(dialog.document.pageCount())
+            checks.append(dialog.save.isEnabled())
+            dialog.accept()
+
+        QTimer.singleShot(0, insert_formula)
+        editor.formula()
+        self.assertEqual(checks, [1, True])
+        editor.edit.appendPlainText("См. [@eq:rate].")
+        [(start, _, _, key)] = list(formulas(editor.edit.toPlainText()))
+        self.assertEqual(key, "rate")
+        cursor = QTextCursor(editor.edit.document().findBlockByNumber(start))
+        editor.edit.setTextCursor(cursor)
+
+        def edit_formula():
+            dialog = self.app.activeModalWidget()
+            checks.append(dialog.key.isReadOnly())
+            dialog.expression.setPlainText("v = s / t")
+            dialog.refresh()
+            dialog.accept()
+
+        QTimer.singleShot(0, edit_formula)
+        editor.formula()
+        self.assertTrue(checks[-1])
+        html = md_to_html(editor.edit.toPlainText(), strict=True)
+        self.assertIn("v = s / t", html)
+        self.assertIn('href="#eq:rate"', html)
+
     def test_preview_with_invalid_system_temp(self):
         from unittest.mock import patch
 

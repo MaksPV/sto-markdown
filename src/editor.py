@@ -20,6 +20,7 @@ from inputs import extract_inputs, parse_object
 from diagrams import FENCES, KINDS
 from editor_diagrams import Diagram, SAMPLES, fenced
 from editor_sources import Sources
+from editor_formula import Formula, formulas
 from editor_connections import Indicator
 from editor_sync import ScrollSync
 from editor_project import MarkdownEdit, Project, attach, file_markup
@@ -100,6 +101,7 @@ class Editor(QMainWindow):
         tools.setMovable(False)
         tools.addAction("Реквизиты…", self.metadata)
         tools.addAction("Источники…", self.sources)
+        tools.addAction("Формула…", self.formula)
         schemes = QMenu(self)
         def rebuild():
             schemes.clear()
@@ -246,6 +248,31 @@ class Editor(QMainWindow):
             else:
                 self.edit.insertPlainText("\n\n" + dialog.block + "\n\n")
 
+    def formula(self):
+        cursor = self.edit.textCursor()
+        here = cursor.blockNumber()
+        entries = list(formulas(self.edit.toPlainText()))
+        current = next((item for item in entries if item[0] <= here < item[1]), None)
+        keys = {item[3] for item in entries if item is not current}
+        if current:
+            start, end, expression, key = current
+        else:
+            expression = cursor.selectedText().replace("\u2029", "\n") or "a = b + c"
+            key = "formula"
+            suffix = 2
+            while key in keys:
+                key = f"formula{suffix}"
+                suffix += 1
+        dialog = Formula(self, expression, key, current is not None, keys)
+        if dialog.exec():
+            if current:
+                self.replace_block(start, end, dialog.source)
+            else:
+                cursor.insertText("\n\n" + dialog.source + "\n\n")
+                self.edit.setTextCursor(cursor)
+            self.edit.setFocus()
+        dialog.deleteLater()
+
     def diagrams_menu(self, menu):
         for kind, (_, label) in KINDS.items():
             menu.addAction("+ " + label, lambda checked=False, k=kind: self.diagram(k))
@@ -313,6 +340,9 @@ class Editor(QMainWindow):
         menu.addAction("Рисунок или файл…", self.choose_file)
         self.diagrams_menu(menu.addMenu("Схемы • создать или изменить"))
         menu.addAction("Реквизиты…", self.metadata)
+        editing_formula = any(start <= here < end for start, end, _, _ in formulas(text))
+        menu.addAction("Изменить формулу…" if editing_formula else "Формула…", self.formula)
+
         def unique(prefix):
             candidate = prefix
             i = 1
@@ -335,7 +365,6 @@ class Editor(QMainWindow):
                 ("Заголовок 4", "#### ", "Заголовок", ""),
                 ("Раздел с меткой", "# ", "Название", " {#" + unique("sec:section") + "}"),
                 ("Приложение", "# ", "Название", " {#" + unique("app:data") + " .informative}"),
-                ("Формула", "", "a = b + c", "\n{: #" + unique("eq:formula") + "}"),
                 ("Таблица с подписью", "", "Название", "\n{: #" + unique("tab:data") + "}\n\n" + self.table),
                 ("Метка рисунка", "{#fig:", unique("fig:image")[4:], "}"),
                 ("Сноска", f"[^{note}]\n\n[^{note}]: ", "Текст сноски", ""),
