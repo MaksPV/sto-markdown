@@ -1,0 +1,397 @@
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+try:
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    from PySide6.QtTest import QTest
+    from editor import QApplication, Editor
+    from md_document import read, write
+except ModuleNotFoundError as exc:
+    if exc.name not in ("mcp", "PySide6", "filelock"):
+        raise
+    raise unittest.SkipTest("Install requirements-editor.txt") from exc
+
+
+class EditorTest(unittest.IsolatedAsyncioTestCase):
+    async def test_roundtrip(self):
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "тест.md"
+            path.write_text("# Глава\n\nТекст", encoding="utf-8")
+            window = Editor()
+            window.open_path(path)
+            from unittest.mock import patch
+            from mcp_config import configure, settings
+            from mcp_status import connected
+            home = patch.dict(os.environ, HOME=directory)
+            home.start()
+            self.addCleanup(home.stop)
+            configure(path, "Codex")
+            command = settings(path, "Codex")[-1]
+            params = StdioServerParameters(command=command["command"], args=list(command["args"]),
+                                           env={"HOME": directory})
+            self.assertEqual(connected(path), [])
+            async with stdio_client(params) as streams, ClientSession(*streams) as client:
+                init = await client.initialize()
+                self.assertIn("get_editing_guide", init.instructions)
+                before = path.read_bytes()
+                index = await client.call_tool("get_editing_guide", {})
+                self.assertIn("replace_text", index.content[0].text)
+                self.assertIn("bibliography", index.content[0].text)
+                diagrams = await client.call_tool("get_editing_guide", {"topic": "diagrams"})
+                self.assertIn("sto-flow", diagrams.content[0].text)
+                invalid = await client.call_tool("get_editing_guide", {"topic": "../test"})
+                self.assertTrue(invalid.isError)
+                resource = await client.read_resource("sto://guide/editing")
+                self.assertEqual(resource.contents[0].text, (ROOT / "docs/mcp-guide.md").read_text())
+                prompt = await client.get_prompt("edit_sto", {"task": "Добавь таблицу"})
+                self.assertIn("Добавь таблицу", prompt.messages[0].content.text)
+                self.assertEqual(path.read_bytes(), before)
+                result = await client.call_tool("read_document", {})
+                self.assertEqual(connected(path), ["Codex"])
+                self.assertFalse(connected(path.with_name("another.md")))
+                window.mcp.refresh()
+                self.assertIn("Codex", window.mcp.toolTip())
+                revision = result.structuredContent["revision"]
+                change = dict(old="Текст", new="Пример", revision=revision)
+                self.assertFalse((await client.call_tool("replace_text", change)).isError)
+                self.assertTrue((await client.call_tool("replace_text", change)).isError)
+                for _ in range(200):
+                    QTest.qWait(50)
+                    if getattr(window, "ready", False) and "Пример" in window.pdf.getAllText(0).text():
+                        break
+                self.assertIn("Пример", window.edit.toPlainText())
+                self.assertTrue(window.ready, window.statusBar().currentMessage())
+                self.assertIn("Пример", window.pdf.getAllText(0).text())
+                window.edit.insertPlainText("Черновик")
+                stale = window.revision
+                result = await client.call_tool("write_document",
+                                                dict(revision=stale, text="# Итог"))
+                self.assertFalse(result.isError)
+                window.sync()
+                self.assertIn("Черновик", window.edit.toPlainText())
+                self.assertTrue(window.notice.text())
+                with self.assertRaises(ValueError):
+                    write(path, "Нельзя", stale)
+            self.assertFalse(connected(path))
+            window.edit.document().setModified(False)
+            window.sync()
+            self.assertEqual(window.edit.toPlainText(), "# Итог")
+            for _ in range(300):
+                QTest.qWait(50)
+                if window.ready:
+                    break
+            self.assertTrue(window.ready, window.statusBar().currentMessage())
+            self.assertGreater(window.pdf.pageCount(), 0)
+            self.assertEqual(read(path)[0], "# Итог")
+            window.close()
+
+
+@unittest.skipUnless(os.environ.get("QT_QPA_PLATFORM"), "Requires Qt")
+class WorkspaceTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.window = Editor()
+        self.window.watch.stop()
+
+    def tearDown(self):
+        self.window.edit.document().setModified(False)
+        self.window.close()
+
+    def test_create_and_cite_then_undo(self):
+        from PySide6.QtCore import QTimer
+        from editor_sources import Record
+        from inputs import extract_inputs
+        from main import md_to_html
+
+        editor = self.window
+        editor.edit.setPlainText("Аргумент. Вывод.")
+        cursor = editor.edit.textCursor()
+        cursor.setPosition(8)
+        editor.edit.setTextCursor(cursor)
+
+        def create():
+            manager = self.app.activeModalWidget()
+            card = Record(manager, "", {})
+            card.key.setText("test")
+            card.kind.setCurrentIndex(card.kind.findData("web"))
+            card.fields["title"].setText("Справочник")
+            card.fields["url"].setText("https://example.org")
+            card.fields["accessed"].setText("10.10.2025")
+            card.validate()
+            manager.sources["test"] = card.result_record
+            manager.refresh("test")
+            manager.locator.setText("10–12")
+            manager.cite()
+
+        QTimer.singleShot(0, create)
+        editor.sources()
+        body, _, sources = extract_inputs(editor.edit.toPlainText())
+        self.assertIn("Аргумент[@test, с. 10–12]. Вывод.", body)
+        self.assertIn("Справочник", md_to_html(body, sources=sources, strict=True))
+        editor.edit.undo()
+        self.assertEqual(editor.edit.toPlainText(), "Аргумент. Вывод.")
+
+    def test_diagrams(self):
+        from diagrams import FENCES, prepare_diagrams
+        from editor_diagrams import Diagram
+        from inputs import parse_object
+        from PySide6.QtCore import QTimer
+
+        editor = self.window
+        original = (ROOT / "samples/diagrams.md").read_text(encoding="utf-8")
+        editor.edit.setPlainText(original)
+        matches = list(FENCES.finditer(original))
+        for match in matches:
+            kind = match["lang"][4:]
+            dialog = Diagram(editor, kind, parse_object(match["body"]))
+            self.assertTrue(dialog.svg.renderer().isValid())
+            self.assertTrue(dialog.save.isEnabled())
+        match = matches[-1]
+
+        def update():
+            dialog = self.app.activeModalWidget()
+            dialog.fields["caption"].setText("Новая подпись")
+            dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0).child(0))
+            dialog.move(1)
+            dialog.accept()
+
+        QTimer.singleShot(0, update)
+        editor.diagram("db", match)
+        changed = editor.edit.toPlainText()
+        self.assertEqual(changed[:match.start()], original[:match.start()])
+        self.assertIn("Новая подпись", changed)
+        self.assertEqual(len(prepare_diagrams(changed)[1]), len(matches))
+        editor.edit.undo()
+        self.assertEqual(editor.edit.toPlainText(), original)
+
+    def test_drop(self):
+        from PySide6.QtCore import QMimeData, QUrl, Qt, QPointF
+        from PySide6.QtGui import QDropEvent
+        from links import validate_links
+        from main import md_to_html
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "project"
+            root.mkdir()
+            path = root / "note.md"
+            path.write_text("После", encoding="utf-8")
+            self.window.open_path(path)
+            image = root.parent / "Мой рисунок (1).png"
+            Image.new("RGB", (10, 10)).save(image)
+            local = root / "local.txt"
+            local.write_text("attachment")
+            data = QMimeData()
+            data.setUrls([QUrl.fromLocalFile(str(f)) for f in [image, local]])
+            event = QDropEvent(QPointF(1, 1), Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier)
+            self.window.edit.dropEvent(event)
+            text = self.window.edit.toPlainText()
+            self.assertTrue(event.isAccepted())
+            self.assertTrue(text.startswith("![Мой рисунок (1)](attachments/"))
+            self.assertIn("[local.txt](local.txt)После", text)
+            validate_links(md_to_html(text), root)
+            self.window.files([image], copy=True, insert=False)
+            self.assertEqual(len(list((root / "attachments").iterdir())), 2)
+            self.assertEqual((root / "attachments" / image.name).read_bytes(), image.read_bytes())
+
+    def test_context_menu(self):
+        from PySide6.QtCore import QTimer
+        editor = self.window
+        editor.show()
+        editor.edit.setPlainText('```sto-bibliography\n{"one": "Книга"}\n```\n\nТекст ')
+        cursor = editor.edit.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        editor.edit.setTextCursor(cursor)
+
+        def quick_cite():
+            menu = self.app.activePopupWidget()
+            menu.close()
+            for action in menu.actions():
+                if action.text() == "Быстрая цитата":
+                    action.menu().actions()[0].trigger()
+                    break
+
+        QTimer.singleShot(0, quick_cite)
+        editor.context_menu(editor.edit.cursorRect().center())
+        self.assertTrue(editor.edit.toPlainText().endswith("Текст [@one]"))
+
+    def test_connections(self):
+        from editor_connections import Connections
+        from mcp_config import CLIENTS, configure, entry, settings
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "Имя с пробелами.md"
+            path.write_text("# Глава")
+            codex = root / ".codex/config.toml"
+            codex.parent.mkdir()
+            codex.write_text('# Note\nmodel = "x"\n')
+            opencode = root / "opencode.jsonc"
+            opencode.write_text('{// Note\n"mcp":{"servers":{"other":{"type":"local","command":["x"]},}},}')
+            self.window.open_path(path)
+            dialog = Connections(self.window)
+            for check, *_ in dialog.rows.values():
+                check.setChecked(True)
+            dialog.apply(False)
+            for client in CLIENTS:
+                config, raw, _, _, _, current = settings(path, client)
+                self.assertEqual(current, entry(client, path))
+                configure(path, client)
+                self.assertEqual(config.read_bytes(), raw)
+                other = root / "other.md"
+                configure(other, client)
+                self.assertEqual(settings(other, client)[-1], entry(client, other))
+                configure(other, client, remove=True)
+                self.assertIsNone(settings(other, client)[-1])
+            self.assertIn('# Note', codex.read_text())
+            self.assertIn('// Note', opencode.read_text())
+            self.assertIn('"other"', opencode.read_text())
+            configure(path, "OpenCode", legacy=True)
+            self.assertIn("sto", settings(path, "OpenCode", True)[3]["mcp"])
+            conflict = root / ".mcp.json"
+            for content in ['{"mcpServers":{"sto":{"command":"other"}}}', '{invalid']:
+                conflict.write_text(content)
+                with self.assertRaises(ValueError):
+                    configure(path, "Claude Code")
+                self.assertEqual(conflict.read_text(), content)
+
+    def test_live_preview_after_external_saves(self):
+        # The polling fallback is disabled in setUp. Only filesystem events drive reloads.
+        editor = self.window
+
+        def wait_until(predicate):
+            for _ in range(300):
+                QTest.qWait(40)
+                if predicate():
+                    return
+            self.fail(editor.statusBar().currentMessage())
+
+        def shows(word):
+            return editor.ready and word in editor.pdf.getAllText(0).text()
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "работа.md"
+            path.write_text("# Глава\n\nНачало")
+            editor.open_path(path)
+            wait_until(lambda: shows("Начало"))
+            first = write(path, "# Глава\n\nВерсия", editor.revision)
+            wait_until(lambda: editor.revision == first)
+            self.assertIn("Начало", editor.pdf.getAllText(0).text())
+            write(path, "# Глава\n\nРезультат", first)
+            wait_until(lambda: shows("Результат"))
+            path.write_text("# Глава\n\nПроверка")
+            wait_until(lambda: shows("Проверка"))
+            editor.edit.appendPlainText("Черновик")
+            path.write_text("# Глава\n\nИзменения")
+            wait_until(lambda: bool(editor.notice.text()))
+            wait_until(lambda: shows("Черновик"))
+            self.assertIn("Черновик", editor.edit.toPlainText())
+            self.assertEqual(path.read_text(), "# Глава\n\nИзменения")
+
+    def test_preview_with_invalid_system_temp(self):
+        from unittest.mock import patch
+
+        editor = self.window
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory) / "Курсовая работа"
+            project.mkdir()
+            attachment = project / "файл.txt"
+            attachment.write_text("test", encoding="utf-8")
+            path = project / "записка.md"
+            path.write_text("# Глава\n\nНачало [вложение](файл.txt)", encoding="utf-8")
+            invalid_temp = project / "not-a-directory"
+            invalid_temp.write_text("", encoding="utf-8")
+
+            def wait_for_preview(text):
+                for _ in range(250):
+                    QTest.qWait(40)
+                    if editor.ready and text in editor.pdf.getAllText(0).text():
+                        return
+                self.fail(editor.statusBar().toolTip() or editor.statusBar().currentMessage())
+
+            with patch.object(tempfile, "tempdir", str(invalid_temp)):
+                editor.open_path(path)
+                wait_for_preview("Начало")
+                first = Path(editor.preview.name)
+                self.assertEqual(first.parent, project)
+                self.assertTrue((first / "preview.json").is_file())
+                editor.edit.appendPlainText("Обновление")
+                wait_for_preview("Обновление")
+                self.assertFalse(first.exists())
+                second = Path(editor.preview.name)
+                editor.edit.document().setModified(False)
+                self.assertTrue(editor.close())
+                self.assertFalse(second.exists())
+
+    def test_preview_scroll(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QTextCursor
+
+        window = self.window
+        window.show()
+        window.edit.setPlainText("\n\n\\newpage\n\n".join(
+            f"# Глава {i}\n\n" + "\n\n".join(
+                f"Параграф {i} {j} проверка текста редактора." for j in range(10))
+            for i in range(8)))
+        sync = window.scroll_sync
+
+        def render():
+            for _ in range(300):
+                QTest.qWait(50)
+                if sync.available():
+                    return
+            self.fail(window.statusBar().currentMessage())
+
+        render()
+        self.assertEqual(window.pdf.pageCount(), 8)
+        self.assertGreater(len(sync.anchors), 70)
+        sync.source.setValue(sync.source.maximum())
+        self.assertEqual(sync.preview.value(), sync.preview.maximum())
+        sync.preview.setValue(0)
+        self.assertEqual(sync.source.value(), 0)
+        window.edit.setFocus()
+        window.edit.setTextCursor(QTextCursor(window.edit.document().findBlockByNumber(120)))
+        self.assertAlmostEqual(sync.preview.value() / sync.preview.maximum(), .65, delta=.06)
+        before = sync.preview.value()
+        render()
+        self.assertAlmostEqual(sync.preview.value(), before, delta=5)
+        sync.preview.setValue(sync.preview.maximum() // 3)
+        self.assertEqual(window.edit.textCursor().blockNumber(), 120)
+        self.assertLess(sync.source.value(), sync.source.maximum() // 2)
+        QTest.mouseDClick(window.view.viewport(), Qt.LeftButton)
+        self.assertLess(window.edit.textCursor().blockNumber(), 90)
+        sync.setChecked(False)
+        sync.preview.setValue(0)
+        self.assertGreater(sync.source.value(), 0)
+        sync.source.setValue(sync.source.maximum())
+        self.assertEqual(sync.preview.value(), 0)
+        sync.setChecked(True)
+        self.assertEqual(sync.preview.value(), sync.preview.maximum())
+
+
+class GuideTest(unittest.TestCase):
+    def test_examples(self):
+        import re
+        from editor_mcp import guide
+        from inputs import extract_inputs
+        from main import md_to_html
+
+        for topic in ("example", "tables", "text", "bibliography"):
+            with self.subTest(topic=topic):
+                example = re.search(r"^(`{3,4})markdown\n(.*?)^\1$", guide(topic), re.M | re.S)
+                body, _, sources = extract_inputs(example[2])
+                self.assertTrue(md_to_html(body, sources=sources, strict=True))
+        diagrams = re.findall(r"^```sto-.*?^```$", guide("diagrams"), re.M | re.S)
+        self.assertEqual(len(diagrams), 3)
+        self.assertEqual(md_to_html("\n\n".join(diagrams)).count("<svg"), 3)

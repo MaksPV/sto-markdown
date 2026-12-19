@@ -1,0 +1,121 @@
+"""Project tree and Markdown file drops."""
+from pathlib import Path
+import re
+import shutil
+from urllib.parse import quote
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QAbstractItemView, QFileDialog, QFileSystemModel, QLabel, QPlainTextEdit,
+    QPushButton, QTreeView, QVBoxLayout, QWidget,
+)
+
+IMAGES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".tif", ".tiff"}
+
+
+def attach(root, source, copy=False):
+    source = source.resolve()
+    if not source.is_file():
+        raise ValueError(f"Файл недоступен • {source}")
+    if not copy and source.is_relative_to(root):
+        return source
+    folder = root / "attachments"
+    if folder.is_symlink():
+        raise ValueError("attachments не должна быть символической ссылкой.")
+    folder.mkdir(exist_ok=True)
+    if source.parent == folder:
+        return source
+    target = folder / source.name
+    index = 1
+    while True:
+        try:
+            with source.open("rb") as src, target.open("xb") as dest:
+                try:
+                    shutil.copyfileobj(src, dest)
+                    dest.flush()
+                except OSError:
+                    target.unlink(missing_ok=True)
+                    raise
+            return target
+        except FileExistsError:
+            index += 1
+            target = folder / f"{source.stem}-{index}{source.suffix}"
+
+
+def file_markup(root, path):
+    image = path.suffix.lower() in IMAGES
+    label = path.stem if image else path.name
+    label = re.sub(r"([\[\]*_`])", r"\\\1", label).replace("\n", " ")
+    url = quote(path.relative_to(root).as_posix())
+    return f"![{label}]({url})" if image else f"[{label}]({url})"
+
+
+class MarkdownEdit(QPlainTextEdit):
+    filesDropped = Signal(list)
+
+    def canInsertFromMimeData(self, data):
+        return data.hasUrls() or super().canInsertFromMimeData(data)
+
+    def insertFromMimeData(self, data):
+        if data.hasUrls() and all(url.isLocalFile() for url in data.urls()):
+            self.filesDropped.emit([Path(url.toLocalFile()) for url in data.urls()])
+        else:
+            super().insertFromMimeData(data)
+
+    def dropEvent(self, event):
+        data = event.mimeData()
+        if data.hasUrls() and all(url.isLocalFile() for url in data.urls()):
+            self.setTextCursor(self.cursorForPosition(event.position().toPoint()))
+            self.insertFromMimeData(data)
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+        else:
+            super().dropEvent(event)
+
+
+class Project(QWidget):
+    def __init__(self, editor):
+        super().__init__()
+        self.editor = editor
+        layout = QVBoxLayout(self)
+        self.label = QLabel()
+        self.label.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.label)
+        self.tree = QTreeView()
+        self.model = QFileSystemModel(self)
+        self.model.setReadOnly(True)
+        self.tree.setModel(self.model)
+        self.tree.setHeaderHidden(True)
+        for column in range(1, 4):
+            self.tree.hideColumn(column)
+        self.tree.setDragDropMode(QAbstractItemView.DragOnly)
+        self.tree.setDefaultDropAction(Qt.CopyAction)
+        self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.tree.doubleClicked.connect(self.activate)
+        layout.addWidget(self.tree)
+        layout.addWidget(QPushButton("＋ Добавить файлы…", clicked=self.import_files))
+        hint = QLabel("Перетащите файл в текст для вставки ссылки.")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        self.set_root(None)
+
+    def set_root(self, path):
+        root = path.parent if path else Path.cwd()
+        self.label.setText(f"Проект • {root.name}" if path else "Сохраните документ")
+        self.label.setToolTip(str(root))
+        self.tree.setVisible(bool(path))
+        if path:
+            self.tree.setRootIndex(self.model.setRootPath(str(root)))
+
+    def activate(self, index):
+        path = Path(self.model.filePath(index))
+        if path.is_file():
+            if path.suffix.lower() in (".md", ".markdown"):
+                self.editor.open_path(path)
+            else:
+                self.editor.files([path])
+
+    def import_files(self):
+        names = QFileDialog.getOpenFileNames(self, "Копировать в attachments")[0]
+        if names:
+            self.editor.files([Path(name) for name in names], copy=True, insert=False)

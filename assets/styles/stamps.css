@@ -1,0 +1,39 @@
+@page {
+    counter-increment: page sheet;
+    @bottom-center {
+        width: 175mm;
+        padding-bottom: 5mm;
+        vertical-align: bottom;
+        content: element(nextStamp);
+    }
+}
+@page:first {
+    @bottom-center { content: element(firstStamp); }
+}
+.stamp.first { position: running(firstStamp); height: 40mm; }
+.stamp.next { position: running(nextStamp); height: 15mm; }
+.stamp {
+    width: 185mm;
+    margin-left: -5mm;
+    text-indent: 0;
+    font: 12pt/1 'GOST type A', 'Liberation Sans', sans-serif;
+    hyphens: none;
+}
+.stamp .cell {
+    position: absolute;
+    box-sizing: border-box;
+    border-top: 0.35mm solid;
+    border-right: 0.35mm solid;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    overflow: hidden;
+}
+/* В GOST_A.ttf есть только прямое начертание. Наклоняем текст, сохраняя сетку. */
+.stamp .cell > span { transform: skewX(-15deg); }
+.stamp .code { font-size: 18pt; }
+.stamp .caption { font-size: 11pt; padding: 0 2.5mm; }
+.stamp .group { font-size: 16pt; }
+.stamp .sheet > span::before { content: counter(sheet); font-size: 13pt; }
+.stamp .total > span::before { content: counter(pages); }

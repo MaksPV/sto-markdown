@@ -1,0 +1,13 @@
+{
+  "name": "sto-markdown-mermaid",
+  "private": true,
+  "description": "Optional Mermaid renderer for STO Markdown",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "linkedom": "0.18.15",
+    "mermaid": "13.0.0",
+    "svg-path-properties": "2.2.0"
+  }
+}

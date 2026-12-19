@@ -1,0 +1,55 @@
+@page { size: A4; margin: 15mm 10mm 14mm 25mm; background-position: -25mm -15mm; }
+body {
+    margin: 0;
+    font: 12pt/1.18 "Times New Roman", "Liberation Serif", serif;
+    hyphens: none;
+}
+header, .topic, .city, h1, .approval, .hint { text-align: center; }
+header { line-height: 7mm; margin-bottom: 4mm; }
+.line, .signature, .author, .approvals { display: flex; align-items: flex-start; }
+.line { line-height: 7mm; break-inside: avoid; }
+.line span { margin-right: 2mm; flex: none; }
+.line i {
+    min-width: 0; overflow-wrap: anywhere;
+    flex: 1;
+    min-height: 7mm;
+    padding: 0 2mm;
+    background: linear-gradient(transparent 6.4mm, black 6.4mm, black 6.7mm, transparent 6.7mm)
+                0 0 / 100% 7mm;
+}
+i { font-family: "Liberation Serif", "Times New Roman", serif; }
+.department i, .designation i, .deadline i { text-align: center; }
+.approvals { justify-content: space-between; margin: 13mm 0 17mm; }
+.approval { width: 82mm; }
+.approval:last-child { margin-left: auto; }
+.approval .signature { margin: 5mm 0; }
+.signature { align-items: flex-end; break-inside: avoid; }
+.signature span { flex: 1; padding-bottom: 3.5mm; }
+.sign, .name, .hint { font-size: 8pt; line-height: 3.5mm; text-align: center; }
+.sign, .name { width: 43mm; }
+.approval .sign, .approval .name { width: 50%; }
+.sign { border-top: 0.3mm solid; }
+.name i { display: block; min-height: 5mm; font-size: 12pt; line-height: 5mm; border-bottom: 0.3mm solid; }
+h1 { font-family: "Liberation Serif", "Times New Roman", serif; margin: 0 0 2mm; font-size: 15pt; }
+.discipline i { min-height: 14mm; }
+.topic { margin-top: 2mm; }
+.subject i { min-height: 14mm; }
+.line span:empty { margin: 0; }
+.program { margin-top: 5mm; }
+.hint { margin-left: 78mm; margin-bottom: 6mm; }
+.author { align-items: flex-end; margin-bottom: 11mm; }
+.author .signature { flex: 1; }
+.author .line { width: 52mm; margin: 0 0 3.5mm 4mm; }
+.signatures { margin: 10mm 0 0 6mm; break-inside: avoid; }
+.signature + .signature { margin-top: 4mm; }
+.grade { width: 120mm; margin-top: 6mm; }
+.city { margin-top: 10mm; }
+.assignment .approvals { margin: 5mm 0; }
+.assignment .approval .signature { margin: 3mm 0; }
+.assignment .hint { margin-bottom: 4mm; }
+.deadline { width: 130mm; margin-bottom: 4mm; }
+.prompt { line-height: 7mm; break-after: avoid; }
+.assignment .signatures { margin-top: 8mm; }
+.assignment .signature + .signature { margin-top: 8mm; }
+.assignment-back { break-before: page; line-height: 7mm; }
+.assignment-back ~ .signatures { margin-top: 20mm; }

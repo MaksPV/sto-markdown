@@ -1,0 +1,350 @@
+/* Стили по стандарту ТГТУ СТО 07-2017 — текст документа */
+@page {
+    size: A4;
+    margin-left: 25mm;
+    margin-right: 10mm;
+    margin-top: 17mm;
+    margin-bottom: 23mm;
+    counter-increment: page 1;
+
+    @top-right {
+        padding-top: 5mm;
+        content: counter(page);
+        font-family: 'Times New Roman', serif;
+        font-size: 14pt;
+        color: black;
+    }
+}
+
+@page :first {
+    margin-top: 17mm;
+    margin-bottom: 48mm;
+}
+
+body {
+    font-family: 'Times New Roman', 'DejaVu Serif', serif;
+    font-size: 14pt;
+    color: black;
+    line-height: 1.724;
+    text-align: justify;
+    text-indent: 1.25cm;
+    hyphens: auto;
+    margin: 0;
+}
+
+
+h1 {
+    break-before: page;
+    font-size: 14pt;
+    font-weight: normal;
+    text-align: center;
+    text-indent: 0;
+    margin-top: 0;
+    margin-bottom: 1.724em;
+    page-break-after: avoid;
+    text-transform: uppercase;
+}
+
+h2 {
+    font-size: 14pt;
+    font-weight: normal;
+    text-align: left;
+    text-indent: 1.25cm;
+    margin-top: 1.724em;
+    margin-bottom: 1.724em;
+    page-break-after: avoid;
+}
+
+h3 {
+    font-size: 14pt;
+    font-weight: normal;
+    text-align: left;
+    text-indent: 1.25cm;
+    margin-top: 1.724em;
+    margin-bottom: 1.724em;
+    page-break-after: avoid;
+}
+
+h4 {
+    font-size: 14pt;
+    font-weight: normal;
+    text-align: left;
+    text-indent: 1.25cm;
+    margin-top: 1.724em;
+    margin-bottom: 1.724em;
+    page-break-after: avoid;
+}
+
+p {
+    text-indent: 1.25cm;
+    text-align: justify;
+    margin: 0;
+    line-height: 1.724;
+}
+
+p + p {
+    margin-top: 0;
+}
+
+strong, b {
+    font-weight: normal;
+    font-style: italic;
+}
+
+em, i {
+    font-style: italic;
+}
+
+ul, ol {
+    margin: 0;
+    padding-left: 0;
+}
+
+ul {
+    list-style-type: none;
+}
+
+ul > li::before {
+    content: "\2013";
+}
+
+ul > li::before, ol > li::before, .list-marker {
+    margin-right: 5pt;
+}
+
+ol {
+    list-style-type: none;
+    counter-reset: item;
+}
+
+ol > li::before {
+    content: counter(item) ")";
+    counter-increment: item;
+}
+
+/* В разреженном списке Markdown оборачивает текст пункта в абзац. */
+li > p:first-child { display: inline; }
+
+li > ul, li > ol { margin-left: 1.25cm; }
+
+table {
+    line-height: 1.5;
+    width: 100%;
+    border-collapse: collapse;
+    margin: 1em 0;
+    font-size: 12pt;
+    break-inside: auto;
+    page-break-inside: auto;
+}
+
+table caption {
+    text-align: left;
+    text-indent: 0;
+    margin-bottom: 0.5em;
+    font-size: 14pt;
+}
+
+table th,
+table td {
+    border: 0.5pt solid black;
+    padding: 2pt 4pt;
+    text-align: left;
+    vertical-align: top;
+    font-size: 12pt;
+}
+
+table th {
+    font-weight: normal;
+    font-style: italic;
+}
+
+img {
+    max-width: 85%;
+    height: auto;
+    display: block;
+    margin: 0 auto;
+}
+
+figure {
+    margin: 1em 0;
+    break-inside: avoid;
+    page-break-inside: avoid;
+}
+
+p.figure-caption,
+figure figcaption {
+    text-align: center;
+    font-size: 14pt;
+    margin-top: 0.5em;
+    margin-bottom: 1em;
+    text-indent: 0;
+}
+
+.figure-caption::before,
+figure figcaption::before {
+    content: none;
+}
+
+li.figure-caption {
+    list-style: none;
+}
+
+li.figure-caption::before {
+    content: none;
+}
+
+.formula {
+    position: relative;
+    min-height: 1.5em;
+    margin: 1em 0;
+    text-indent: 0;
+    font-size: 14pt;
+    break-inside: avoid;
+    page-break-inside: avoid;
+}
+
+.formula-body {
+    font-style: italic;
+    display: block;
+    padding-right: 5.5em;
+    text-align: center;
+}
+
+.formula-number {
+    position: absolute;
+    right: 0;
+    top: 0;
+    width: 4.5em;
+    text-align: right;
+    white-space: nowrap;
+    font-size: 14pt;
+}
+
+.page-break {
+    page-break-before: always;
+}
+
+.mermaid {
+    text-indent: 0;
+    text-align: center;
+    margin: 1em 0;
+    break-inside: avoid;
+    page-break-inside: avoid;
+}
+
+.mermaid svg {
+    display: inline-block;
+    max-width: 100%;
+    height: auto;
+}
+
+.structural-element {
+    font-weight: normal;
+    text-align: center;
+    text-transform: uppercase;
+    font-size: 14pt;
+    margin-top: 2em;
+    margin-bottom: 1em;
+    text-indent: 0;
+}
+
+.toc ul { padding: 0; margin: 0; }
+.toc ul ul { margin-left: 10mm; }
+.toc li { text-indent: 0; text-align: left; }
+.toc li::before { content: none; }
+.toc a { display: block; color: inherit; text-decoration: none; }
+.toc a::after { content: leader('.') target-counter(attr(href), page); }
+
+a, .text-blue, .text-red, .text-yellow, .text-gray { color: black; }
+
+.nobr {
+    white-space: nowrap;
+}
+
+.note {
+    font-size: 12pt;
+    margin-top: 0.5em;
+}
+
+.note::before {
+    content: "Примечание \2013\00a0";
+}
+
+/* Код */
+pre,
+.codehilite {
+    text-indent: 0;
+    text-align: left;
+    margin: 1em 0;
+    padding: 4mm 5mm;
+    border: 0.5pt solid black;
+    background: #f7f7f7;
+    white-space: pre-wrap;
+    page-break-inside: avoid;
+    overflow-wrap: anywhere;
+}
+
+pre {
+    font-family: 'Courier New', monospace;
+    font-size: 12pt;
+    line-height: 1.35;
+}
+
+.codehilite pre {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+code {
+    font-family: 'Courier New', monospace;
+    font-size: 12pt;
+    text-indent: 0;
+    white-space: pre-wrap;
+}
+
+p code,
+li code {
+    background: #f0f0f0;
+    padding: 0 1mm;
+    border: 0.3pt solid #d0d0d0;
+}
+
+/* Схемы и приложения А–В */
+.sto-appendix, .sto-continuation { break-before: page; }
+.sto-appendix { line-height: 1.3; margin: 0 0 6mm; }
+.sto-appendix span { display: block; text-transform: none; }
+.sto-figure { margin: 0; text-align: center; text-indent: 0; }
+.sto-figure svg { display: block; width: 174mm; height: auto; max-height: 182mm; margin: auto; }
+.sto-figure figcaption { margin: 4mm 0 0; }
+.sto-continuation svg { max-height: 216mm; }
+.page-break + h1, .page-break + .sto-continuation { break-before: auto; }
+
+.sto-ref, .bibliography { hyphens: none; }
+.sto-ref a, .bibliography a, .source a, a[href^="#bib-"] { color: inherit; text-decoration: none; }
+.bibliography a { overflow-wrap: anywhere; }
+.bibliography p { break-inside: avoid; }
+.sto-sources { break-before: page; }
+.table-caption { break-after: avoid; text-indent: 0; text-align: left; }
+.table-caption + table { margin-top: 0.4em; }
+
+h1[id^="sec:"] {
+    text-align: left;
+    text-indent: 1.25cm;
+    text-transform: none;
+}
+.toc li { break-inside: auto; }
+.toc a { break-inside: avoid; }
+
+.note:has(img) { break-inside: avoid; }
+.note img { margin-top: 3mm; max-height: 175mm; object-fit: contain; }
+
+thead { display: table-header-group; }
+tr { break-inside: avoid; }
+ol > li[data-letter]::before { content: attr(data-letter) ")"; }
+.formula-body { padding: 0 3em; }
+.formula-number { top: 50%; transform: translateY(-50%); }
+.frac { display: inline-block; vertical-align: middle; text-align: center; margin: 0.15em; }
+.frac > span { display: block; padding: 0 0.2em; line-height: 1.3; }
+.frac > span:first-child { border-bottom: 0.7pt solid; }

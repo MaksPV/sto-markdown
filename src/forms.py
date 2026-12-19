@@ -1,0 +1,168 @@
+"""Бланки курсовой работы и основные надписи пояснительной записки ТГТУ."""
+
+from datetime import date
+from html import escape
+import re
+
+
+
+FIELDS = {
+    "doc_designation": "Обозначение работы или документа",
+    "doc_title": "Наименование документа",
+    "author": "Автор",
+    "group": "Номер группы",
+    "department": "Кафедра",
+    "department_short": "Сокращение кафедры для штампа",
+    "head": "Заведующий кафедрой",
+    "supervisor": "Руководитель",
+    "controller": "Нормоконтролёр",
+    "topic": "Тема работы",
+    "short_topic": "Краткая тема для штампа",
+    "discipline": "Дисциплина",
+    "program": "Код и наименование направления подготовки",
+    "year": "Год защиты",
+    "deadline": "Срок представления к защите",
+    "initial_data": "Исходные данные",
+    "question": "Вопрос для разработки (можно повторять)",
+    "graphics": "Перечень графического материала",
+    "agreed_by": "Согласование с предприятием (ФИО)",
+}
+
+
+def add_fields(parser):
+    parser.add_argument("--full", action="store_true", help="Добавить титульный лист и задание")
+    parser.add_argument("--title-page", action="store_true", help="Добавить титульный лист")
+    parser.add_argument("--assignment-page", action="store_true", help="Добавить лист задания")
+    parser.add_argument("--assignment-duplex", action="store_true",
+                        help="Разместить графический материал и подписи на обороте задания (Г6)")
+    for field, description in FIELDS.items():
+        parser.add_argument("--" + field.replace("_", "-"), help=description,
+                            action="append" if field == "question" else "store")
+
+
+def load_fields(args, embedded):
+    data = embedded.copy()
+    if data:
+        unknown = data.keys() - (FIELDS.keys() - {"question"} | {"questions"})
+        if unknown:
+            raise ValueError("Неизвестные поля JSON: " + ", ".join(sorted(unknown)))
+    questions = data.pop("questions", [])
+    if not isinstance(questions, list) or not all(isinstance(q, str) for q in questions):
+        raise ValueError("questions должен быть массивом строк")
+    if not all(isinstance(value, str) for value in data.values()):
+        raise ValueError("Значения полей, кроме questions, должны быть строками")
+    for key in FIELDS:
+        if key != "question":
+            data[key] = (getattr(args, key) or data.get(key, "")).strip()
+    data["year"] = data["year"] or str(date.today().year)
+    data["doc_title"] = data["doc_title"] or "Пояснительная записка"
+    designation = data["doc_designation"] or "ТГТУ.XX.XX.XX.XX.ХХХ КР ТЭ"
+    match = re.search(r"\s+(ТЭ|ДЭ)(?:-(?:ПЗ|ТЛ|ЗД))?$", designation)
+    data["work"] = designation[:match.start()] if match else designation
+    data["code"] = data["work"] + " " + (match[1] if match else "ТЭ")
+    data["pz"] = data["code"] + "-ПЗ"
+    return {key: escape(value) for key, value in data.items()}, [escape(q) for q in args.question or questions]
+
+
+def line(label, value="", extra=""):
+    return f'<div class="line {extra}"><span>{label}</span><i>{value}</i></div>'
+
+
+def signature(label, name):
+    return f"""<div class="signature"><span>{label}</span>
+        <div class="sign">подпись, дата</div>
+        <div class="name"><i>{name}</i>инициалы, фамилия</div></div>"""
+
+
+def approval(label, role, name):
+    return f"""<div class="approval">{label}<br>{role}
+        <div class="signature"><div class="sign">подпись</div>
+        <div class="name"><i>{name}</i>инициалы, фамилия</div></div>
+        «____» ______________ 20___ г.</div>"""
+
+
+def form(d, questions, *, assignment, duplex=False):
+    agreed = ""
+    if d["agreed_by"]:
+        agreed = approval("СОГЛАСОВАНО", "Главный специалист предприятия", d["agreed_by"])
+    approved = approval("УТВЕРЖДАЮ", "Заведующий кафедрой", d["head"])
+    if assignment:
+        kind, suffix, title = "assignment", "ЗД", "ЗАДАНИЕ<br>НА КУРСОВУЮ РАБОТУ"
+        author = ""
+        items = "".join(line("", f"{n}  {q}") for n, q in enumerate(questions, 1))
+        graphics = line("Перечень графического материала для разработки", d["graphics"]) if d["graphics"] else ""
+        if duplex:
+            graphics = ('<div class="assignment-back">Перечень графического материала для разработки</div>'
+                        + line("", d["graphics"]) + line("") * 3)
+        end = f"""
+            {line("Срок представления работы к защите", d["deadline"], "deadline")}
+            {line("Исходные данные для проектирования (исследования)", d["initial_data"])}
+            <div class="prompt">Перечень подлежащих разработке вопросов:</div>
+            {items or line("") * 4}
+            {graphics}
+            <div class="signatures">
+            {signature("Руководитель работы", d["supervisor"])}
+            {signature("Задание принял к исполнению", d["author"])}
+            </div>"""
+    else:
+        kind, suffix, title = "title", "ТЛ", "КУРСОВАЯ РАБОТА"
+        author = f"""<div class="author">{signature("Автор работы", d["author"])}
+            {line("Группа", d["group"])}</div>"""
+        end = f"""<div class="signatures">
+            {signature("Руководитель курсовой работы", d["supervisor"])}
+            {signature("Нормоконтролёр", d["controller"])}
+            {line("Работа защищена с оценкой", "", "grade")}
+            </div><div class="city">Тамбов {d["year"]}</div>"""
+
+    return f"""<section class="{kind}">
+        <header>Министерство науки и высшего образования Российской Федерации<br>
+        Федеральное государственное бюджетное образовательное учреждение высшего образования<br>
+        «ТАМБОВСКИЙ ГОСУДАРСТВЕННЫЙ ТЕХНИЧЕСКИЙ УНИВЕРСИТЕТ»</header>
+        {line("Кафедра", d["department"], "department")}
+        <div class="approvals">{agreed}{approved}</div>
+        <h1>{title}</h1>
+        {line("по дисциплине", d["discipline"], "discipline")}
+        <div class="topic">на тему:</div>
+        {line("", d["topic"], "subject")}
+        {line("Направление подготовки (специальность)", d["program"], "program")}
+        <div class="hint">код, наименование направления подготовки (специальности)</div>
+        {author}
+        {line("Обозначение работы", d["work"], "designation")}
+        {line("Обозначение документа", d["code"] + "-" + suffix, "designation")}
+        {end}
+        </section>"""
+
+
+def stamps(d):
+    """Формы 2 и 2а. Размеры ячеек в миллиметрах, отсчёт от левого верхнего угла."""
+    def cell(x, y, w, h, content="", cls=""):
+        return (f'<div class="cell {cls}" style="left:{x}mm;top:{y}mm;width:{w}mm;'
+                f'height:{h}mm"><span>{content}</span></div>')
+
+    changes = ""
+    for y in (0, 5, 10):
+        for x, w, label in [(0, 9, "Изм."), (9, 11, "Лист"), (20, 25, "№ докум."),
+                            (45, 15, "Подп."), (60, 10, "Дата")]:
+            changes += cell(x, y, w, 5, label if y == 10 else "")
+    names = ""
+    for i, (role, key) in enumerate([("Разраб.", "author"), ("Пров.", "supervisor"),
+                                     ("", ""), ("Н. контр.", "controller"), ("Утв.", "head")]):
+        y = 15 + i * 5
+        surname = re.sub(r"\b[А-ЯЁA-Z]\.\s*", "", d.get(key, "")).strip().split(" ")[0]
+        names += cell(0, y, 20, 5, role) + cell(20, y, 25, 5, surname)
+        names += cell(45, y, 15, 5) + cell(60, y, 10, 5)
+    group = ", ".join(filter(None, [d["department_short"] or d["department"],
+                                     "гр. " + d["group"] if d["group"] else ""]))
+    topic = d["short_topic"] or d["topic"]
+    caption = f'{topic}<br>{d["doc_title"]}' if topic else d["doc_title"]
+    return f"""<div class="stamp first">{changes}{names}
+        {cell(70, 0, 115, 15, d["pz"], "code")}
+        {cell(70, 15, 61, 25, caption, "caption")}
+        {cell(131, 15, 15, 5, "Лит.")}{cell(146, 15, 15, 5, "Лист")}{cell(161, 15, 24, 5, "Листов")}
+        {cell(131, 20, 5, 5)}{cell(136, 20, 5, 5)}{cell(141, 20, 5, 5)}
+        {cell(146, 20, 15, 5, "1")}{cell(161, 20, 24, 5, "", "total")}
+        {cell(131, 25, 54, 15, group, "group")}
+        </div><div class="stamp next">{changes}
+        {cell(70, 0, 105, 15, d["pz"], "code")}
+        {cell(175, 0, 10, 5, "Лист")}{cell(175, 5, 10, 10, "", "sheet")}
+        </div>"""

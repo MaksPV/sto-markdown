@@ -1,0 +1,602 @@
+"""Desktop editor for the STO Markdown converter."""
+from copy import deepcopy
+import re
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+
+from PySide6.QtCore import QFileSystemWatcher, QProcess, QTimer, Qt
+from PySide6.QtGui import QFontDatabase, QTextCursor
+from PySide6.QtPdf import QPdfDocument
+from PySide6.QtPdfWidgets import QPdfView
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog,
+    QFormLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QMenu,
+    QScrollArea, QSplitter, QToolButton, QVBoxLayout, QWidget,
+)
+
+from forms import FIELDS
+from inputs import extract_inputs, parse_object
+from diagrams import FENCES, KINDS
+from editor_diagrams import Diagram, SAMPLES, fenced
+from editor_sources import Sources
+from editor_connections import Indicator
+from editor_sync import ScrollSync
+from editor_project import MarkdownEdit, Project, attach, file_markup
+from md_document import markdown_path, read, write
+
+FILTER = "Markdown (*.md *.markdown)"
+CONVERTER = Path(__file__).with_name("main.py").resolve()
+
+
+class Editor(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.resize(1240, 850)
+        self.path = self.revision = None
+        self.preview = None
+        self.build = None
+        self.render_pending = False
+        self.process = QProcess(self)
+        self.process.finished.connect(self.finished)
+        self.process.errorOccurred.connect(self.process_error)
+        self.delay = QTimer(self, singleShot=True, interval=950)
+        self.delay.timeout.connect(self.render)
+        self.watcher = QFileSystemWatcher(self)
+        self.disk_delay = QTimer(self, singleShot=True, interval=120)
+        self.disk_delay.timeout.connect(self.sync)
+        self.watcher.fileChanged.connect(lambda _: self.disk_delay.start())
+        # Fallback for missed notifications, temporary deletion and modal dialogs.
+        self.watch = QTimer(self, interval=1200)
+        self.watch.timeout.connect(self.sync)
+        self.watch.start()
+
+        split = QSplitter()
+        self.setCentralWidget(split)
+        self.edit = MarkdownEdit()
+        self.edit.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.edit.customContextMenuRequested.connect(self.context_menu)
+        self.edit.filesDropped.connect(self.files)
+        self.project = Project(self)
+        split.addWidget(self.project)
+        self.edit.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
+        self.edit.setStyleSheet("font-size:15px; padding:16px; border:0")
+        self.edit.setPlaceholderText("Начните с заголовка или откройте файл Markdown…")
+        self.pdf = QPdfDocument(self)
+        self.view = QPdfView()
+        self.view.setDocument(self.pdf)
+        self.view.setPageMode(QPdfView.PageMode.MultiPage)
+        self.view.setZoomMode(QPdfView.ZoomMode.FitToWidth)
+        split.addWidget(self.edit)
+        split.addWidget(self.view)
+        split.setSizes([210, 510, 520])
+        self.setStyleSheet("""
+            QToolBar {spacing:5px; padding:6px; border:0}
+            QToolButton {padding:6px 9px; border-radius:5px}
+            QToolButton:hover {background:#20766c; color:white}
+            QSplitter::handle {background:#96aaa9}
+        """)
+        files = self.addToolBar("Документ")
+        files.setMovable(False)
+        for label, slot, key in [
+            ("Новый", self.new, "Ctrl+N"), ("Открыть", self.open_file, "Ctrl+O"),
+            ("Сохранить", self.save, "Ctrl+S"), ("Копия…", self.save_as, "Ctrl+Shift+S"),
+            ("Перечитать", self.reload, "F5"), ("Экспорт PDF", self.export, "Ctrl+P"),
+        ]:
+            files.addAction(label, slot).setShortcut(key)
+        files.addSeparator()
+        self.scroll_sync = ScrollSync(self)
+        files.addWidget(self.scroll_sync)
+        self.flags = {}
+        for label, flag in [("Бланки", "--full"), ("Содержание", "--toc"),
+                            ("Проверка ссылок", "--strict-refs")]:
+            box = QCheckBox(label)
+            files.addWidget(box)
+            box.toggled.connect(self.changed)
+            self.flags[flag] = box
+        self.flags["--full"].toggled.connect(self.flags["--toc"].setChecked)
+        self.addToolBarBreak()
+        tools = self.addToolBar("Разметка")
+        tools.setMovable(False)
+        tools.addAction("Реквизиты…", self.metadata)
+        tools.addAction("Источники…", self.sources)
+        schemes = QMenu(self)
+        def rebuild():
+            schemes.clear()
+            self.diagrams_menu(schemes)
+        schemes.aboutToShow.connect(rebuild)
+        button = QToolButton()
+        button.setText("Схемы")
+        button.setMenu(schemes)
+        button.setPopupMode(QToolButton.InstantPopup)
+        tools.addWidget(button)
+        self.table = "| Поле | Значение |\n| --- | --- |\n| А | 1 |"
+        self.formats = [
+            ("H1", "# ", "Заголовок", ""), ("H2", "## ", "Подраздел", ""),
+            ("Жирный", "**", "текст", "**"), ("Курсив", "*", "текст", "*"),
+            ("• Список", "- ", "Пункт", ""), ("Ссылка", "[", "текст", "](https://)"),
+            ("Таблица", "\n\n", self.table, "\n\n"),
+            ("Разрыв страницы", "\n\n", r"\newpage", "\n\n"),
+        ]
+        for label, before, default, after in self.formats:
+            tools.addAction(label, lambda checked=False, a=before, b=default, c=after:
+                            self.insert(a, b, c))
+        tools.addSeparator()
+        tools.addAction("Обновить PDF", self.render)
+        self.notice = QLabel()
+        self.notice.setTextFormat(Qt.TextFormat.PlainText)
+        self.statusBar().addPermanentWidget(self.notice)
+        self.mcp = Indicator(self)
+        self.statusBar().addPermanentWidget(self.mcp)
+        self.edit.textChanged.connect(self.changed)
+        self.edit.modificationChanged.connect(self.title)
+        self.title()
+
+    def title(self):
+        self.setWindowTitle(f"{self.path or 'Новый документ'}[*] — СТО")
+        self.setWindowModified(self.edit.document().isModified())
+
+    def insert(self, before, default, after):
+        cursor = self.edit.textCursor()
+        value = cursor.selectedText() or default
+        cursor.insertText(before + value + after)
+        cursor.movePosition(QTextCursor.Left, QTextCursor.MoveAnchor, len(after))
+        cursor.movePosition(QTextCursor.Left, QTextCursor.KeepAnchor, len(value))
+        self.edit.setTextCursor(cursor)
+        self.edit.setFocus()
+
+    def metadata(self):
+        text = self.edit.toPlainText()
+        spans = {}
+        try:
+            _, data, _ = extract_inputs(text, spans=spans)
+        except ValueError as exc:
+            return self.error(exc)
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Реквизиты работы")
+        dialog.resize(780, 600)
+        layout = QVBoxLayout(dialog)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        panel = QWidget()
+        form = QFormLayout(panel)
+        scroll.setWidget(panel)
+        layout.addWidget(scroll)
+        fields = {}
+        for key, label in FIELDS.items():
+            if key != "question":
+                fields[key] = QLineEdit(str(data.get(key, "")))
+                form.addRow(label, fields[key])
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if not dialog.exec():
+            return
+        for key, field in fields.items():
+            if field.isModified():
+                data[key] = field.text()
+        start, end = spans.get("sto-metadata", (0, 0))
+        self.replace_block(start, end, fenced("metadata", data))
+
+    def files(self, paths, copy=False, insert=True):
+        if not self.path:
+            self.save_as()
+        if not self.path:
+            return
+        root = self.path.parent
+        try:
+            imported = [attach(root, path, copy) for path in paths]
+        except (ValueError, OSError) as exc:
+            return self.error(exc)
+        if insert:
+            self.edit.insertPlainText("\n\n".join(file_markup(root, path) for path in imported))
+        elif imported:
+            self.project.tree.expand(self.project.model.index(str(imported[0].parent)))
+
+    def choose_file(self):
+        names = QFileDialog.getOpenFileNames(self, "Вставить файл",
+                                             str(self.path.parent) if self.path else "")[0]
+        if names:
+            self.files([Path(name) for name in names])
+
+    def sources(self):
+        spans = {}
+        try:
+            body, _, sources = extract_inputs(self.edit.toPlainText(), spans=spans)
+        except ValueError as exc:
+            return self.error(exc)
+        dialog = Sources(self, sources, body)
+        cursor = self.edit.textCursor()
+        if any(start <= cursor.blockNumber() < end for start, end in spans.values()):
+            dialog.disable_citation()
+        if not dialog.exec():
+            return
+        cursor.clearSelection()
+        start, end = spans.get("sto-bibliography", (0, 0))
+        cursor.beginEditBlock()
+        if dialog.sources != sources:
+            self.replace_block(start, end, fenced("bibliography", dialog.sources))
+        if dialog.citation:
+            cursor.insertText(dialog.citation)
+        cursor.endEditBlock()
+        self.edit.setTextCursor(cursor)
+        self.edit.setFocus()
+
+    def replace_block(self, start, end, block):
+        doc = self.edit.document()
+        cursor = QTextCursor(doc)
+        cursor.setPosition(doc.findBlockByNumber(start).position())
+        stop = doc.findBlockByNumber(end)
+        cursor.setPosition(stop.position() if stop.isValid() else doc.characterCount()-1,
+                           QTextCursor.KeepAnchor)
+        cursor.insertText(block + ("\n" if end else "\n\n"))
+
+    def diagram(self, kind, match=None):
+        try:
+            spec = parse_object(match["body"]) if match else deepcopy(SAMPLES[kind])
+            KINDS[kind][0](spec)
+            dialog = Diagram(self, kind, spec)
+        except (ValueError, TypeError, KeyError, AttributeError, IndexError) as exc:
+            return self.error(f"Проверьте данные схемы • {exc}")
+        if dialog.exec():
+            if match:
+                start = self.edit.toPlainText().count("\n", 0, match.start())
+                self.replace_block(start, start + match.group().count("\n") + 1, dialog.block)
+            else:
+                self.edit.insertPlainText("\n\n" + dialog.block + "\n\n")
+
+    def diagrams_menu(self, menu):
+        for kind, (_, label) in KINDS.items():
+            menu.addAction("+ " + label, lambda checked=False, k=kind: self.diagram(k))
+        menu.addSeparator()
+        text = self.edit.toPlainText()
+        here = self.edit.textCursor().blockNumber()
+        for match in FENCES.finditer(text):
+            lang = match["lang"].strip()
+            if not lang.startswith("sto-") or lang[4:] not in KINDS:
+                continue
+            kind = lang[4:]
+            line = text.count("\n", 0, match.start())
+            try:
+                caption = parse_object(match["body"]).get("caption", KINDS[kind][1])
+            except ValueError:
+                caption = "Ошибка JSON"
+            current = line <= here <= line + match.group().count("\n")
+            action = menu.addAction(f"{line+1}  {caption}",
+                                    lambda checked=False, k=kind, m=match: self.diagram(k, m))
+            if current:
+                menu.setDefaultAction(action)
+
+    def context_menu(self, point):
+        if not self.edit.textCursor().hasSelection():
+            self.edit.setTextCursor(self.edit.cursorForPosition(point))
+        menu = self.edit.createStandardContextMenu()
+        menu.addSeparator()
+        menu.addAction("Источники и цитирование…", self.sources)
+        text = self.edit.toPlainText()
+        here = self.edit.textCursor().blockNumber()
+        try:
+            spans = {}
+            _, _, records = extract_inputs(text, spans=spans)
+        except ValueError:
+            records = {}
+        if records and not any(a <= here < b for a, b in spans.values()):
+            quick = menu.addMenu("Быстрая цитата")
+            for key, record in records.items():
+                title = record.get("title", "") if isinstance(record, dict) else record
+                label = f"{key}  •  {title}"
+                if len(label) > 85:
+                    label = label[:84] + "…"
+                quick.addAction(label.replace("&", "&&"),
+                                lambda checked=False, k=key: self.edit.insertPlainText(f"[@{k}]"))
+        refs = menu.addMenu("Перекрёстная ссылка")
+        targets = set(re.findall(r"#((?:sec|fig|tab|eq|app):[\w.-]+)", FENCES.sub("", text)))
+        for match in FENCES.finditer(text):
+            if match["lang"].strip() not in {"sto-" + kind for kind in KINDS}:
+                continue
+            try:
+                spec = parse_object(match["body"])
+            except ValueError:
+                continue
+            line = text.count("\n", 0, match.start())
+            if line <= here <= line + match.group().count("\n"):
+                menu.addAction("Изменить эту схему…", lambda checked=False, m=match:
+                               self.diagram(m["lang"].strip()[4:], m))
+            for key, prefix in [("id", "fig"), ("appendix", "app")]:
+                if spec.get(key):
+                    targets.add(f"{prefix}:{spec[key]}")
+        for key in sorted(targets):
+            refs.addAction(key, lambda checked=False, k=key: self.edit.insertPlainText(f"[@{k}]"))
+        if not targets:
+            refs.addAction("В документе пока нет меток").setEnabled(False)
+        menu.addAction("Рисунок или файл…", self.choose_file)
+        self.diagrams_menu(menu.addMenu("Схемы • создать или изменить"))
+        menu.addAction("Реквизиты…", self.metadata)
+        def unique(prefix):
+            candidate = prefix
+            i = 1
+            while candidate in targets:
+                i += 1
+                candidate = f"{prefix}{i}"
+            return candidate
+
+        note = 1
+        while f"[^{note}]" in text:
+            note += 1
+        for title, entries in [
+            ("Форматирование", self.formats + [
+                ("Код", "`", "код", "`"), ("Цитата", "> ", "Цитата", ""),
+                ("Нумерованный список", "1. ", "Пункт", ""),
+                ("Подстрочный индекс", "<sub>", "индекс", "</sub>"),
+                ("Надстрочный индекс", "<sup>", "индекс", "</sup>")]),
+            ("Элементы документа", [
+                ("Заголовок 3", "### ", "Заголовок", ""),
+                ("Заголовок 4", "#### ", "Заголовок", ""),
+                ("Раздел с меткой", "# ", "Название", " {#" + unique("sec:section") + "}"),
+                ("Приложение", "# ", "Название", " {#" + unique("app:data") + " .informative}"),
+                ("Формула", "", "a = b + c", "\n{: #" + unique("eq:formula") + "}"),
+                ("Таблица с подписью", "", "Название", "\n{: #" + unique("tab:data") + "}\n\n" + self.table),
+                ("Метка рисунка", "{#fig:", unique("fig:image")[4:], "}"),
+                ("Сноска", f"[^{note}]\n\n[^{note}]: ", "Текст сноски", ""),
+                ("Листинг", "```\n", "Код", "\n```"),
+                ("Mermaid", "```mermaid\n", "flowchart TD\n A --> B", "\n```"),
+                ("Содержание", "", "[TOC]", "")]),
+        ]:
+            group = menu.addMenu(title)
+            for label, before, default, after in entries:
+                group.addAction(label, lambda checked=False, a=before, b=default, c=after:
+                                self.insert(a, b, c))
+        menu.exec(self.edit.viewport().mapToGlobal(point))
+        menu.deleteLater()
+
+    def error(self, exc):
+        QMessageBox.warning(self, "СТО", str(exc))
+
+    def discard(self):
+        return (not self.edit.document().isModified() or
+                QMessageBox.question(self, "Черновик", "Отбросить несохранённые изменения?",
+                                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+                == QMessageBox.Yes)
+
+    def watch_document(self):
+        # Atomic saves replace the inode and Qt stops watching the old file.
+        current = self.watcher.files()
+        target = str(self.path) if self.path else None
+        for name in current:
+            if name != target:
+                self.watcher.removePath(name)
+        if target and target not in current and self.path.is_file():
+            self.watcher.addPath(target)
+
+    def load(self, path, text, revision):
+        self.scroll_sync.pause()
+        if self.path != path:
+            self.clear_preview()
+            self.scroll_sync.saved_fraction = 0
+        self.project.set_root(path)
+        self.path, self.revision = path, revision
+        self.watch_document()
+        self.mcp.refresh()
+        self.notice.clear()
+        self.edit.setPlainText(text)
+        self.title()
+
+    def new(self):
+        if self.discard():
+            self.load(None, "", None)
+
+    def open_file(self):
+        name = QFileDialog.getOpenFileName(self, "Открыть", "", FILTER)[0]
+        if name:
+            self.open_path(name)
+
+    def reload(self):
+        if self.path:
+            self.open_path(self.path)
+
+    def open_path(self, name):
+        if self.discard():
+            try:
+                path = markdown_path(name)
+                self.load(path, *read(path))
+            except (OSError, ValueError) as exc:
+                self.error(exc)
+
+    def sync(self):
+        if not self.path or QApplication.activeModalWidget() or QApplication.activePopupWidget():
+            return
+        self.watch_document()
+        try:
+            text, revision = read(self.path)
+        except (OSError, ValueError):
+            self.notice.setText("Файл недоступен • сохраните копию")
+            return
+        self.notice.clear()
+        if revision != self.revision:
+            if self.edit.document().isModified():
+                self.notice.setText("Файл изменён извне • сохраните копию или нажмите F5")
+            else:
+                cursor = self.edit.textCursor()
+                anchor, position = cursor.anchor(), cursor.position()
+                scroll = self.edit.verticalScrollBar().value()
+                self.load(self.path, text, revision)
+                cursor = self.edit.textCursor()
+                end = self.edit.document().characterCount() - 1
+                cursor.setPosition(min(anchor, end))
+                cursor.setPosition(min(position, end), QTextCursor.KeepAnchor)
+                self.edit.setTextCursor(cursor)
+                self.edit.verticalScrollBar().setValue(scroll)
+                # The external writer already saved a complete revision.
+                self.render()
+
+    def save(self):
+        if self.path:
+            self.store(self.path, self.revision)
+        else:
+            self.save_as()
+
+    def save_as(self):
+        name = QFileDialog.getSaveFileName(self, "Сохранить в новый файл", "", FILTER)[0]
+        if name:
+            try:
+                path = markdown_path(name if Path(name).suffix else name + ".md")
+                if path.exists() and path != self.path:
+                    raise ValueError("Для копии выберите свободное имя.")
+                self.store(path, self.revision if path == self.path else None)
+            except (ValueError, OSError) as exc:
+                self.error(exc)
+
+    def store(self, path, revision):
+        try:
+            self.revision = write(path, self.edit.toPlainText(), revision)
+        except (ValueError, OSError) as exc:
+            return self.error(exc)
+        self.project.set_root(path)
+        self.path = path
+        self.watch_document()
+        self.mcp.refresh()
+        self.edit.document().setModified(False)
+        self.title()
+        self.notice.clear()
+        self.changed()
+
+    def changed(self):
+        self.scroll_sync.pause()
+        self.ready = False
+        self.statusBar().showMessage("Предпросмотр устарел")
+        self.delay.start()
+
+    def render(self):
+        self.delay.stop()
+        if self.process.state() != QProcess.NotRunning:
+            self.render_pending = True
+            return
+        self.render_pending = False
+        self.ready = False
+        self.scroll_sync.pause()
+        text = self.edit.toPlainText()
+        if not text.strip():
+            self.clear_preview()
+            self.statusBar().showMessage("Пустой документ")
+            return
+        base = self.path.parent if self.path else Path.cwd()
+        try:
+            self.build = TemporaryDirectory(prefix=".sto-preview-", dir=base,
+                                            ignore_cleanup_errors=True)
+            folder = Path(self.build.name)
+            snapshot = folder / "draft.md"
+            snapshot.write_text(text, encoding="utf-8")
+        except OSError as exc:
+            self.discard_build()
+            self.preview_error(f"Не удалось сохранить файлы предпросмотра в {base}\n{exc}")
+            return
+        args = [flag for flag, box in self.flags.items() if box.isChecked()]
+        if "--toc" not in args:
+            args.append("--no-toc")
+        self.statusBar().setToolTip("")
+        self.statusBar().showMessage("Сборка PDF…")
+        self.process.start(sys.executable, [str(CONVERTER), str(snapshot),
+                                           "--base-dir", str(base),
+                                           "-o", str(folder / "preview.pdf"), "--preview-map",
+                                           str(folder / "preview.json"), *args])
+
+    @staticmethod
+    def cleanup(workspace):
+        if workspace is not None:
+            try:
+                workspace.cleanup()
+            except OSError:
+                # The folder may already have been removed or locked externally.
+                pass
+
+    def discard_build(self):
+        self.cleanup(self.build)
+        self.build = None
+
+    def clear_preview(self):
+        self.pdf.close()
+        self.cleanup(self.preview)
+        self.preview = None
+
+    def preview_error(self, message):
+        self.statusBar().showMessage(message.splitlines()[0])
+        self.statusBar().setToolTip(message)
+
+    def process_error(self, error):
+        if error == QProcess.FailedToStart:
+            self.discard_build()
+            self.preview_error(f"Не удалось запустить конвертер\n{self.process.errorString()}")
+            if self.render_pending:
+                self.render()
+
+    def finished(self, code, status):
+        errors = bytes(self.process.readAllStandardError()).decode(errors="replace").strip()
+        self.process.readAllStandardOutput()
+        if self.delay.isActive() or self.render_pending:
+            self.discard_build()
+            if not self.delay.isActive():
+                self.render()
+            return
+        if code or status != QProcess.NormalExit:
+            self.discard_build()
+            self.clear_preview()
+            self.preview_error(errors or "Ошибка сборки PDF")
+            return
+        folder = Path(self.build.name)
+        self.clear_preview()
+        self.ready = self.pdf.load(str(folder / "preview.pdf")) == QPdfDocument.Error.None_
+        if self.ready:
+            self.preview, self.build = self.build, None
+            self.scroll_sync.loaded(folder / "preview.json")
+            self.statusBar().setToolTip("")
+            self.statusBar().showMessage(f"PDF • страниц: {self.pdf.pageCount()}")
+        else:
+            self.pdf.close()
+            self.discard_build()
+            self.preview_error(f"Не удалось открыть PDF\n{folder / 'preview.pdf'}")
+
+    def export(self):
+        if not getattr(self, "ready", False):
+            return self.error("Дождитесь успешной сборки PDF.")
+        name = QFileDialog.getSaveFileName(self, "Экспорт", str(self.path.with_suffix(".pdf"))
+                                           if self.path else "result.pdf", "PDF (*.pdf)")[0]
+        if name:
+            try:
+                target = Path(name)
+                if target.suffix.lower() != ".pdf":
+                    raise ValueError("Укажите расширение .pdf")
+                if target.is_symlink() or not self.ready:
+                    raise ValueError("Проверьте путь и актуальность PDF.")
+                target.write_bytes((Path(self.preview.name) / "preview.pdf").read_bytes())
+                self.statusBar().showMessage(f"Сохранено • {target}")
+            except (OSError, ValueError) as exc:
+                self.error(exc)
+
+    def closeEvent(self, event):
+        if not self.discard():
+            event.ignore()
+            return
+        self.delay.stop()
+        self.watch.stop()
+        self.disk_delay.stop()
+        self.watcher.blockSignals(True)
+        self.render_pending = False
+        self.mcp.timer.stop()
+        self.scroll_sync.pause()
+        if self.process.state() != QProcess.NotRunning:
+            self.process.blockSignals(True)
+            self.process.kill()
+            self.process.waitForFinished()
+        self.clear_preview()
+        self.discard_build()
+        event.accept()
+
+
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    window = Editor()
+    window.show()
+    if len(sys.argv) > 1:
+        window.open_path(sys.argv[1])
+    sys.exit(app.exec())

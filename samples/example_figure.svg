@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="700" viewBox="0 0 1200 700">
+  <rect width="1200" height="700" fill="#ffffff"/>
+  <rect x="60" y="60" width="1080" height="580" rx="28" fill="#f5f5f5" stroke="#111111" stroke-width="6"/>
+  <line x1="160" y1="560" x2="1040" y2="560" stroke="#111111" stroke-width="8"/>
+  <line x1="220" y1="560" x2="220" y2="170" stroke="#111111" stroke-width="8"/>
+  <path d="M220 560 C 360 560, 420 240, 560 240 S 780 460, 940 170" fill="none" stroke="#111111" stroke-width="10"/>
+  <circle cx="220" cy="560" r="16" fill="#111111"/>
+  <circle cx="560" cy="240" r="16" fill="#111111"/>
+  <circle cx="940" cy="170" r="16" fill="#111111"/>
+  <text x="600" y="650" text-anchor="middle" font-family="Times New Roman, serif" font-size="42">Пример графика</text>
+</svg>
