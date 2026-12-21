@@ -208,7 +208,34 @@ def render(body, css, base_url, fonts):
     doc = HTML(string=f'<!DOCTYPE html><html lang="ru"><body>{body}</body></html>',
                base_url=base_url)
     style = CSS(string=shared_css() + css, base_url=base_url, font_config=fonts)
-    return doc.render(stylesheets=[style], font_config=fonts)
+    document = doc.render(stylesheets=[style], font_config=fonts)
+    label_table_fragments(document)
+    return document
+
+
+def label_table_fragments(document):
+    """СТО 07-2017, 7.4.7. Pagination determines the last header."""
+    from copy import copy
+    from weasyprint.formatting_structure.boxes import TableCellBox, TextBox
+
+    fragments = {}
+    for page in document.pages:
+        for cell in page._page_box.descendants():
+            if isinstance(cell, TableCellBox) and cell.element is not None:
+                number = cell.element.get("data-sto-number")
+                if number:
+                    fragments.setdefault(number, []).append(cell)
+
+    for number, cells in fragments.items():
+        for cell in cells[1:]:
+            prefix = "Окончание" if cell is cells[-1] else "Продолжение"
+            paragraph = cell.children[0]
+            line = paragraph.children[0]
+            title = copy(next(box for box in line.descendants() if isinstance(box, TextBox)))
+            title.pango_layout = copy(title.pango_layout)
+            title.pango_layout.text = title.text = f"{prefix} таблицы {number}"
+            line.children = [title]
+            paragraph.children = [line]
 
 
 def main():

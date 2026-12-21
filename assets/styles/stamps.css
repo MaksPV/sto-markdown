@@ -31,7 +31,7 @@
     overflow: hidden;
 }
 /* В GOST_A.ttf есть только прямое начертание. Наклоняем текст, сохраняя сетку. */
-.stamp .cell > span { transform: skewX(-15deg); }
+.stamp .cell > span { transform: translateY(0.42mm) skewX(-15deg); }
 .stamp .code { font-size: 18pt; }
 .stamp .caption { font-size: 11pt; padding: 0 2.5mm; }
 .stamp .group { font-size: 16pt; }

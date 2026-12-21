@@ -97,18 +97,28 @@ class References(Treeprocessor):
         node.append(caption)
 
     def collect(self, root):
-        for i, node in enumerate(list(root)):
+        nodes = list(root)
+        for i, node in enumerate(nodes):
             key = node.get("id", "")
             if re.fullmatch("h[1-6]", node.tag):
                 self.heading(node, key)
             elif node.tag == "p" and node.text in self.diagrams:
                 self.diagram(node, self.diagrams[node.text])
             elif node.tag == "p" and key.startswith("tab:"):
-                if i + 1 >= len(root) or root[i + 1].tag != "table":
+                if i + 1 >= len(nodes) or nodes[i + 1].tag != "table":
                     raise ValueError(f"{key}: под подписью ожидается таблица Markdown")
                 number = self.next_number("tab", key)
                 node.set("class", "table-caption")
                 node.text = f"Таблица {number} – " + (node.text or "")
+                header = nodes[i + 1].find("thead")
+                if header is not None and len(header):
+                    row = ET.Element("tr")
+                    cell = ET.SubElement(row, "td", {
+                        "colspan": str(len(header[0])), "data-sto-number": number,
+                    })
+                    root.remove(node)
+                    cell.append(node)
+                    header.insert(0, row)
             elif node.tag == "p" and key.startswith("eq:"):
                 number = self.next_number("eq", key)
                 node.tag = "div"

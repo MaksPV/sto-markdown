@@ -322,7 +322,8 @@ pre code {
 .bibliography p { break-inside: avoid; }
 .sto-sources { break-before: page; }
 .table-caption { break-after: avoid; text-indent: 0; text-align: left; }
-.table-caption + table { margin-top: 0.4em; }
+table td[data-sto-number] { border: none; padding: 0 0 0.4em; font-size: 14pt; }
+td .table-caption { margin: 0; }
 
 h1[id^="sec:"] {
     text-align: left;
