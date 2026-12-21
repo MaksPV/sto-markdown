@@ -18,6 +18,30 @@ _, SAMPLE, _ = extract_inputs((ROOT / "samples/example.md").read_text(encoding="
 
 @unittest.skipUnless(shutil.which("pdftotext"), "Требуется pdftotext")
 class CoursePDF(unittest.TestCase):
+    def test_table_fragments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "tables.md"
+            source.write_text(
+                "Показатели\n{: #tab:long}\n\n| Параметр | Значение |\n|---|---|\n"
+                + "".join(f"| Позиция | {n} |\n" for n in range(110))
+                + "\nСводка\n{: #tab:short}\n\n| Итог | Число |\n|---|---|\n| Всего | 110 |\n",
+                encoding="utf-8",
+            )
+            subprocess.run([sys.executable, SCRIPT, source], check=True, stdout=subprocess.PIPE)
+            text = subprocess.check_output(
+                ["pdftotext", "-layout", source.with_suffix(".pdf"), "-"], encoding="utf-8"
+            )
+            parts = [page for page in text.split("\f") if "Параметр" in page]
+            self.assertGreaterEqual(len(parts), 3)
+            self.assertIn("Таблица 1", parts[0])
+            self.assertEqual(text.count("Показатели"), 1)
+            for page in parts[1:-1]:
+                self.assertIn("Продолжение таблицы 1", page)
+            self.assertIn("Окончание таблицы 1", parts[-1])
+            self.assertEqual(text.count("Окончание таблицы"), 1)
+            self.assertEqual(text.count("Позиция"), 110)
+            self.assertEqual(text.count("Таблица 2"), 1)
+
     def generate(self, *args, metadata=None):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "Пример работы.md"

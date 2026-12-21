@@ -47,7 +47,7 @@ class DiplomaTest(unittest.TestCase):
         self.assertIn("ДР ТЭ-ПЗ", intro)
 
     def test_bachelor(self):
-        self.source.write_text(SAMPLE.replace(" ДР ТЭ", " БР ТЭ"), encoding="utf-8")
+        self.source.write_text(SAMPLE.replace('"diploma"', '"bachelor"'), encoding="utf-8")
         subprocess.run(self.cmd + ["--split-pdf", "-o", self.directory, "--no-toc"], check=True)
         title, = pages(self.directory / "title.pdf")
         task, back = pages(self.directory / "assignment.pdf")

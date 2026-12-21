@@ -13,11 +13,12 @@ from PySide6.QtWidgets import (
 
 from forms import PDF_PARTS, designation_for
 from inputs import extract_inputs
-from work_types import document_type
+from project_sheets import extract_sheets
+from work_types import WORKS, document_type
 
 
 def proposed_names(text):
-    _, metadata, _ = extract_inputs(text)
+    body, metadata, _ = extract_inputs(text)
     kind = document_type(metadata)
     if kind == "lab":
         name = "ЛР " + str(metadata.get("lab_number", "")) + " " + str(metadata.get("discipline", ""))
@@ -28,16 +29,20 @@ def proposed_names(text):
         raise ValueError("Обозначение документа должно быть строкой.")
     base = re.sub(r"\s*-(?:ТЛ|ЗД|ПЗ)$", "", designation_for(kind, designation), flags=re.IGNORECASE)
     base = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base).strip(" .") or designation_for(kind, "")
-    return {part: f"{base}-{suffix}.pdf" for part, (_, suffix) in PDF_PARTS.items()}
+    _, sheets = extract_sheets(body, WORKS[kind].project)
+    return {part: (base.rsplit(" ", 1)[0] + " 2D.pdf" if part == "drawings" else f"{base}-{suffix}.pdf")
+            for part, (_, suffix) in PDF_PARTS.items() if sheets or part not in ("inventory", "drawings")}
 
 
 class ExportOptions(QDialog):
-    def __init__(self, parent, *, lab=False):
+    def __init__(self, parent, *, lab=False, sheets=False):
         super().__init__(parent)
         self.setWindowTitle("Экспорт PDF")
         layout = QVBoxLayout(self)
         self.parts = {}
         for part, (label, _) in PDF_PARTS.items():
+            if part in ("inventory", "drawings") and not sheets:
+                continue
             if lab and part == "assignment":
                 continue
             box = QCheckBox("Текст отчёта" if lab and part == "note" else label)

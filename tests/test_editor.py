@@ -21,6 +21,22 @@ except ModuleNotFoundError as exc:
 
 
 class EditorTest(unittest.IsolatedAsyncioTestCase):
+    def test_new_markdown_header(self):
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "new.md"
+            editor = Editor()
+            editor.edit.setPlainText("# Глава")
+            editor.store(path, None)
+            editor.replace_block(0, 0, "```sto-metadata\n{}\n```\n")
+            editor.save()
+            text = path.read_text(encoding="utf-8")
+            self.assertEqual(editor.edit.toPlainText(), text)
+            self.assertTrue(text.startswith("<!-- PDF"))
+            self.assertEqual(text.count("https://github.com/MaksPV/sto-markdown"), 1)
+            self.assertIn("# Глава", text)
+            editor.close()
+
     async def test_roundtrip(self):
         app = QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as directory:

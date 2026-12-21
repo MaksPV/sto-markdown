@@ -28,7 +28,8 @@ from inputs import extract_inputs
 from links import validate_links
 from references import install_references
 from typography import normalize_dashes
-from work_types import document_type, lab_title
+from project_sheets import drawing, extract_sheets, inventory
+from work_types import WORKS, document_type, lab_title
 from forms import PDF_PARTS, add_fields, diploma_form, form, load_fields, stamps
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -72,14 +73,20 @@ def parse_args():
         text, metadata, sources = extract_inputs(Path(args.input).read_text(encoding="utf-8-sig"))
         kind = document_type(metadata)
         fields, questions = load_fields(args, metadata)
+        work = WORKS[kind]
+        text, args.sheets = extract_sheets(text, work.project)
+        if args.sheets and not fields["graphics"]:
+            fields["graphics"] = "; ".join(sheet.caption for sheet in args.sheets)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
-    args.diploma = kind == "diploma"
-    if args.diploma and not (args.pdf_parts or args.title_page or args.assignment_page):
+    args.diploma = work.graduate
+    if (work.graduate or work.project) and not (args.pdf_parts or args.title_page or args.assignment_page):
         args.full = True
     args.lab = kind == "lab"
     if args.lab and (args.assignment_page or "assignment" in (args.pdf_parts or [])):
         parser.error("В лабораторной работе нет отдельного листа задания.")
+    if not args.sheets and {"inventory", "drawings"}.intersection(args.pdf_parts or []):
+        parser.error("В проекте нет графических листов с кодом sheet.")
     if args.pdf_parts is None:
         args.pdf_parts = []
         if args.lab or args.full or args.title_page:
@@ -87,6 +94,8 @@ def parse_args():
         if not args.lab and (args.full or args.assignment_page):
             args.pdf_parts.append("assignment")
         args.pdf_parts.append("note")
+        if args.sheets and args.full:
+            args.pdf_parts.extend(["inventory", "drawings"])
     if args.split_pdf and not args.output:
         parser.error("--split-pdf требует папку вывода через -o")
     if args.assignment_duplex and "assignment" not in args.pdf_parts:
@@ -253,7 +262,7 @@ def render(body, css, base_url, fonts, *, duplex=False, preceding_pages=0, frame
 
 
 def label_table_fragments(document):
-    """СТО 07-2017, 7.4.7. Pagination determines the last header."""
+    """СТО 07-2017, 7.4.7. Only pagination determines the last header."""
     from copy import copy
     from weasyprint.formatting_structure.boxes import TableCellBox, TextBox
 
@@ -268,6 +277,7 @@ def label_table_fragments(document):
     for number, cells in fragments.items():
         for cell in cells[1:]:
             prefix = "Окончание" if cell is cells[-1] else "Продолжение"
+            # Repeated headers can share Pango layouts. Keep the first intact.
             paragraph = cell.children[0]
             line = paragraph.children[0]
             title = copy(next(box for box in line.descendants() if isinstance(box, TextBox)))
@@ -288,8 +298,25 @@ def main():
     documents = {}
     front_count = 0
     print_offset = args.page_offset if not args.split_pdf else 0
-    for part in ("title", "assignment"):
-        if part not in args.pdf_parts:
+    selected = set(args.pdf_parts)
+    with_list = "inventory" in selected
+    project_css = load_css(STYLES_DIR / "project.css", args.font_family, args.no_hyphens)
+    project_css += (STYLES_DIR / "stamps.css").read_text(encoding="utf-8")
+
+    def render_inventory(counts):
+        return render(inventory(fields, args.sheets, counts), project_css, str(base), fonts,
+                      duplex=args.duplex, preceding_pages=inventory_offset)
+
+    for part in ("title", "inventory", "assignment"):
+        if part == "inventory":
+            if with_list:
+                inventory_offset = print_offset
+                documents[part] = render_inventory({})
+                front_count += len(documents[part].pages)
+                if not args.split_pdf:
+                    print_offset += len(documents[part].pages)
+            continue
+        if part not in selected and not with_list:
             continue
         assignment = part == "assignment"
         if args.lab:
@@ -307,11 +334,13 @@ def main():
         if assignment and args.assignment_duplex and len(document.pages) != 2:
             raise SystemExit("Задание не помещается на двух сторонах листа. Сократите поля.")
         documents[part] = document
+        if part not in selected:
+            continue
         front_count += len(document.pages)
         if not args.split_pdf:
             print_offset += len(document.pages)
 
-    if "note" in args.pdf_parts:
+    if "note" in selected or with_list:
         try:
             body = md_to_html(text, args.toc, args.svg_dir, sources, args.strict_refs, diploma=args.diploma)
             validate_links(body, base, args.check_urls)
@@ -329,6 +358,29 @@ def main():
         note = render(body, css, str(base), fonts, framed=not args.lab,
                       duplex=args.duplex, preceding_pages=print_offset)
         documents["note"] = note
+        if not args.split_pdf and "note" in selected:
+            print_offset += len(note.pages)
+
+    if with_list:
+        counts = {part: len(doc.pages) for part, doc in documents.items()}
+        documents["inventory"] = render_inventory(counts)
+        if len(documents["inventory"].pages) != counts["inventory"]:
+            raise SystemExit("После заполнения ведомости изменилась её длина. Сократите подписи.")
+    if "drawings" in selected:
+        css = project_css + "@page:first {margin-bottom: 63mm} .stamp.first {height:55mm}"
+        pages = []
+        for sheet in args.sheets:
+            try:
+                html = drawing(fields, sheet, args.svg_dir)
+            except ValueError as exc:
+                raise SystemExit(str(exc)) from exc
+            doc = render(html, css, str(base), fonts, duplex=args.duplex,
+                         preceding_pages=print_offset + len(pages))
+            if len(doc.pages) != 1:
+                raise SystemExit(f"Схема {sheet.code} не помещается на лист.")
+            pages.extend(doc.pages)
+        documents["drawings"] = doc.copy(pages)
+    documents = {k: v for k, v in documents.items() if k in selected}
 
     if args.split_pdf:
         for part, document in documents.items():

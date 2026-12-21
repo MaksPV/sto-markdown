@@ -71,3 +71,11 @@ h1 { font-family: "Liberation Serif", "Times New Roman", serif; margin: 0 0 2mm;
 .degree-assignment .initial i { min-height: 14mm; }
 .degree-assignment .graphics i { min-height: 28mm; }
 .degree-assignment .signature + .signature { margin-top: 10mm; }
+
+/* В5. Подписи комиссии на титульном листе курсового проекта. */
+.course-project.title .approvals { margin: 6mm 0 9mm; }
+.course-project.title .author { margin-bottom: 5mm; }
+.course-project.title .signatures { margin-top: 5mm; }
+.course-project.title .signature + .signature { margin-top: 2mm; }
+.course-project.title .grade { margin-top: 3mm; }
+.course-project.title .city { margin-top: 6mm; }

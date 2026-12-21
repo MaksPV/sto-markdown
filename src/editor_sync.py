@@ -37,16 +37,21 @@ class ScrollSync(QCheckBox):
         self.source.valueChanged.connect(self.from_source)
         self.preview.valueChanged.connect(self.from_preview)
         editor.edit.cursorPositionChanged.connect(self.cursor_changed)
+        editor.edit.zoomChanged.connect(self.schedule_layout)
         self.toggled.connect(self.toggle)
 
     def eventFilter(self, obj, event):
-        if event.type() == QEvent.Resize and self.active and self.isChecked():
-            self.layout_timer.start(35)
+        if event.type() == QEvent.Resize:
+            self.schedule_layout()
         if (event.type() == QEvent.MouseButtonDblClick and event.button() == Qt.LeftButton
                 and obj == self.editor.view.viewport() and self.available()):
             self.go_to_source(event.position().y())
             return True
         return False
+
+    def schedule_layout(self):
+        if self.active and self.isChecked():
+            self.layout_timer.start(35)
 
     def go_to_source(self, y):
         page = (self.preview.value() + y) / self.page_height()

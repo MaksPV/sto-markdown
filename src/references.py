@@ -112,6 +112,7 @@ class References(Treeprocessor):
                 node.text = f"Таблица {number} – " + (node.text or "")
                 header = nodes[i + 1].find("thead")
                 if header is not None and len(header):
+                    # Keep the title with the repeated column headings.
                     row = ET.Element("tr")
                     cell = ET.SubElement(row, "td", {
                         "colspan": str(len(header[0])), "data-sto-number": number,

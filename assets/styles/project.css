@@ -1,0 +1,19 @@
+@page {
+    size: A4;
+    margin: 17mm 10mm 23mm 25mm;
+    @top-right { content: none; }
+}
+@page:first { margin-bottom: 48mm; }
+body { margin: 0; font: 12pt 'Times New Roman', serif; }
+h1 { font-size: 15pt; font-weight: normal; text-align: center; text-transform: uppercase; }
+table { width: 185mm; margin-left: -5mm; border-collapse: collapse; table-layout: fixed; }
+th, td { padding: 1mm; height: 7mm; border: 0.3mm solid; font: 10pt 'Times New Roman', serif;
+         overflow-wrap: anywhere; text-align: center; }
+th:nth-child(1), th:nth-child(6) { width: 11mm; }
+th:nth-child(2), th:nth-child(5) { width: 13mm; }
+th:nth-child(3) { width: 49mm; }
+th:nth-child(7) { width: 23mm; }
+td:nth-child(4) { text-align: left; }
+tr { break-inside: avoid; }
+.drawing { display: flex; align-items: center; height: 207mm; }
+.drawing svg { width: 175mm; height: auto; max-height: 204mm; object-fit: contain; }

@@ -106,10 +106,12 @@ class Project(QWidget):
     def __init__(self, editor):
         super().__init__()
         self.editor = editor
-        layout = QVBoxLayout(self)
+        self.layout_box = QVBoxLayout(self)
         self.label = QLabel()
         self.label.setTextFormat(Qt.PlainText)
-        layout.addWidget(self.label)
+        self.label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self.label.setWordWrap(True)
+        self.layout_box.addWidget(self.label)
         self.tree = QTreeView()
         self.model = QFileSystemModel(self)
         self.model.setReadOnly(True)
@@ -121,20 +123,26 @@ class Project(QWidget):
         self.tree.setDefaultDropAction(Qt.CopyAction)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.tree.doubleClicked.connect(self.activate)
-        layout.addWidget(self.tree)
-        layout.addWidget(QPushButton("＋ Добавить файлы…", clicked=self.import_files))
-        hint = QLabel("Перетащите файл в текст для вставки ссылки.")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
+        self.layout_box.addWidget(self.tree, 1)
+        self.add_files = QPushButton("＋ Добавить файлы…", clicked=self.import_files)
+        self.layout_box.addWidget(self.add_files)
+        self.hint = QLabel("Перетащите файл в текст для вставки ссылки.")
+        self.hint.setWordWrap(True)
+        self.layout_box.addWidget(self.hint)
         self.set_root(None)
 
     def set_root(self, path):
-        root = path.parent if path else Path.cwd()
-        self.label.setText(f"Проект • {root.name}" if path else "Сохраните документ")
-        self.label.setToolTip(str(root))
-        self.tree.setVisible(bool(path))
+        for widget in (self.tree, self.add_files, self.hint):
+            widget.setVisible(path is not None)
+        self.layout_box.setStretchFactor(self.label, int(path is None))
         if path:
+            root = path.parent
+            self.label.setText(f"Проект • {root.name}")
+            self.label.setToolTip(str(root))
             self.tree.setRootIndex(self.model.setRootPath(str(root)))
+        else:
+            self.label.setText("Откройте или сохраните документ, чтобы увидеть файлы проекта.")
+            self.label.setToolTip("")
 
     def activate(self, index):
         path = Path(self.model.filePath(index))

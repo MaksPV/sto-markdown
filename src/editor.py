@@ -15,8 +15,8 @@ from PySide6.QtWidgets import (
     QScrollArea, QSplitter, QToolButton, QVBoxLayout, QWidget,
 )
 
-from forms import DIPLOMA_FIELDS, FIELDS
-from work_types import LAB_FIELDS, TYPES, document_type, template_body
+from forms import COMMISSION, DIPLOMA_FIELDS, FIELDS
+from work_types import LAB_FIELDS, TYPES, WORKS, document_type, template_body
 from inputs import extract_inputs, parse_object
 from diagrams import FENCES, KINDS
 from editor_diagrams import Diagram, SAMPLES, fenced
@@ -191,7 +191,7 @@ class Editor(QMainWindow):
             kind = None  # Не менять исходник при незавершённом редактировании JSON.
         self.kind.setCurrentIndex(self.kind.findData(kind) if kind else -1)
         for flag in ("--full", "--toc", "--duplex"):
-            self.flags[flag].setEnabled(kind in ("course", "diploma"))
+            self.flags[flag].setEnabled(kind in WORKS and kind != "lab")
         self.details_action.setEnabled(kind is not None)
 
     def select_type(self, index):
@@ -254,17 +254,20 @@ class Editor(QMainWindow):
         layout.addWidget(scroll)
         fields = {}
         labels = LAB_FIELDS if data.get("document_type") == "lab" else FIELDS
-        diploma = data.get("document_type") == "diploma"
+        kind = document_type(data)
+        diploma = WORKS[kind].graduate
+        if kind == "course_project":
+            labels = FIELDS | COMMISSION
         if diploma:
             labels = {key: value for key, value in FIELDS.items() if key != "discipline"}
             labels.update(DIPLOMA_FIELDS)
-            labels["doc_designation"] = "Обозначение (ДР или БР)"
+            labels["doc_designation"] = f"Обозначение ({WORKS[kind].code})"
             labels["program"] = "Код и название специальности или направления"
         for key, label in labels.items():
             if key != "question":
                 fields[key] = QLineEdit(str(data.get(key, "")))
                 form.addRow(label, fields[key])
-        if diploma:
+        if diploma or WORKS[kind].project:
             questions = data.get("questions", [])
             if not isinstance(questions, list) or not all(isinstance(q, str) for q in questions):
                 return self.error("questions должен быть массивом строк")
@@ -277,7 +280,7 @@ class Editor(QMainWindow):
         layout.addWidget(buttons)
         if not dialog.exec():
             return
-        if diploma and items.document().isModified():
+        if (diploma or WORKS[kind].project) and items.document().isModified():
             data["questions"] = [q.strip() for q in items.toPlainText().splitlines() if q.strip()]
         for key, field in fields.items():
             if field.isModified():
@@ -584,7 +587,11 @@ class Editor(QMainWindow):
 
     def store(self, path, revision):
         try:
-            self.revision = write(path, self.edit.toPlainText(), revision)
+            text = self.edit.toPlainText()
+            prefix = MARKDOWN_HEADER if revision is None and not text.startswith(MARKDOWN_HEADER.strip()) else ""
+            self.revision = write(path, prefix + text, revision)
+            if prefix:
+                QTextCursor(self.edit.document()).insertText(prefix)
         except (ValueError, OSError) as exc:
             return self.error(exc)
         self.project.set_root(path)
@@ -628,7 +635,7 @@ class Editor(QMainWindow):
             self.preview_error(f"Не удалось сохранить файлы предпросмотра в {base}\n{exc}")
             return
         args = [flag for flag, box in self.flags.items() if box.isEnabled() and box.isChecked()]
-        if self.kind.currentData() == "diploma" and "--full" not in args:
+        if self.kind.currentData() not in ("course", "lab", None) and "--full" not in args:
             args.extend(["--pdf-parts", "note"])
         if "--toc" not in args:
             args.append("--no-toc")
@@ -700,7 +707,7 @@ class Editor(QMainWindow):
         try:
             names = proposed_names(text)
             lab = self.kind.currentData() == "lab"
-            options = ExportOptions(self, lab=lab)
+            options = ExportOptions(self, lab=lab, sheets="drawings" in names)
             options.duplex.setChecked(not lab and self.flags["--duplex"].isChecked())
             accepted = options.exec()
             parts = options.selected()

@@ -1,10 +1,27 @@
-"""Тип работы хранится в sto-metadata. Старые файлы считаются курсовыми."""
-
+"""Тип документа определяет шаблон, бланки и обозначение."""
+from dataclasses import dataclass
 from pathlib import Path
 
 
-TYPES = {"course": "Курсовая работа", "lab": "Лабораторная работа",
-         "diploma": "Дипломная работа"}
+@dataclass(frozen=True)
+class Work:
+    label: str
+    code: str
+    assignment: str
+    graduate: bool = False
+    project: bool = False
+
+
+WORKS = {
+    "lab": Work("Лабораторная работа", "ЛР", ""),
+    "course": Work("Курсовая работа", "КР", "курсовую работу"),
+    "course_project": Work("Курсовой проект", "КП", "курсовой проект", project=True),
+    "bachelor": Work("Бакалаврская работа", "БР", "бакалаврскую работу", graduate=True),
+    "diploma": Work("Дипломная работа", "ДР", "дипломную работу", graduate=True),
+    "diploma_project": Work("Дипломный проект", "ДП", "дипломный проект", graduate=True, project=True),
+}
+TYPES = {key: work.label for key, work in WORKS.items()}
+
 LAB_FIELDS = {
     "lab_number": "Номер работы или номера через запятую",
     "discipline": "Дисциплина", "topic": "Тема", "department_short": "Кафедра",
@@ -21,14 +38,14 @@ TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "assets" / "templates"
 def template_body(kind):
     if kind not in TYPES:
         raise ValueError("Неизвестный тип работы")
-    return (TEMPLATE_DIR / f"{kind}.md").read_text(encoding="utf-8").strip()
+    return (TEMPLATE_DIR / ("diploma.md" if kind == "bachelor" else f"{kind}.md")).read_text(encoding="utf-8").strip()
 
 
 
 def document_type(metadata):
     kind = metadata.get("document_type", "course")
     if not isinstance(kind, str) or kind not in TYPES:
-        raise ValueError("Поле document_type должно содержать course, lab или diploma.")
+        raise ValueError("Допустимые значения document_type — " + ", ".join(WORKS))
     return kind
 
 

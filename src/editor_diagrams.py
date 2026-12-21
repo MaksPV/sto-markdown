@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (
 )
 
 from diagrams import KINDS, prepare_diagrams
+from project_sheets import extract_sheets
+from work_types import WORKS
 
 SAMPLES = {
     "flow": {"steps": ["Получить данные", {"if": "Всё верно?", "yes": ["Сохранить"], "no": []}]},
@@ -39,6 +41,10 @@ class Diagram(QDialog):
         form = QFormLayout()
         left.addLayout(form)
         labels = dict(caption="Подпись", id="Метка рисунка", appendix="Приложение")
+        current = getattr(parent, "kind", None)
+        self.project = bool(current and current.currentData() in WORKS and WORKS[current.currentData()].project)
+        if self.project or "sheet" in spec:
+            labels["sheet"] = "Код листа (например, 01)"
         if kind == "flow":
             labels.update(start="Начало", end="Конец")
         if kind == "structure":
@@ -148,7 +154,8 @@ class Diagram(QDialog):
                 self.spec.pop("rotate", None)
         self.block = fenced(self.kind, self.spec)
         try:
-            prepare_diagrams(self.block)
+            inline, _ = extract_sheets(self.block, self.project)
+            prepare_diagrams(inline)
             svg = KINDS[self.kind][0](self.spec)
         except (ValueError, KeyError, TypeError, IndexError) as exc:
             self.message.setText(f"Проверьте схему • {exc}")
