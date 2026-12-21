@@ -10,12 +10,13 @@ from PySide6.QtGui import QKeySequence, QTextCursor
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog,
-    QFormLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QMenu,
+    QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
+    QFormLayout, QLabel, QPlainTextEdit, QLineEdit, QMainWindow, QMessageBox, QMenu,
     QScrollArea, QSplitter, QToolButton, QVBoxLayout, QWidget,
 )
 
-from forms import FIELDS
+from forms import DIPLOMA_FIELDS, FIELDS
+from work_types import LAB_FIELDS, TYPES, document_type, template_body
 from inputs import extract_inputs, parse_object
 from diagrams import FENCES, KINDS
 from editor_diagrams import Diagram, SAMPLES, fenced
@@ -29,6 +30,7 @@ from editor_export import ExportOptions, build_export, choose_targets, proposed_
 from editor_project import MarkdownEdit, Project, attach, file_markup
 from md_document import markdown_path, read, write
 
+MARKDOWN_HEADER = "<!-- PDF сгенерирован из Markdown с помощью утилиты https://github.com/MaksPV/sto-markdown -->\n\n"
 FILTER = "Markdown (*.md *.markdown)"
 CONVERTER = Path(__file__).with_name("main.py").resolve()
 
@@ -101,6 +103,7 @@ class Editor(QMainWindow):
         self.add_edit_actions()
         self.flags = {}
         for label, flag in [("Бланки", "--full"), ("Содержание", "--toc"),
+                            ("Двусторонняя печать", "--duplex"),
                             ("Проверка ссылок", "--strict-refs")]:
             box = QCheckBox(label)
             box.setChecked(flag in ("--full", "--toc"))
@@ -111,7 +114,13 @@ class Editor(QMainWindow):
         self.addToolBarBreak()
         tools = self.addToolBar("Разметка")
         tools.setMovable(False)
-        tools.addAction("Реквизиты…", self.metadata)
+        self.kind = QComboBox()
+        self.kind.setToolTip("Тип работы сохраняется в sto-metadata документа")
+        for value, label in TYPES.items():
+            self.kind.addItem(label, value)
+        self.kind.activated.connect(self.select_type)
+        tools.addWidget(self.kind)
+        self.details_action = tools.addAction("Реквизиты…", self.metadata)
         tools.addAction("Источники…", self.sources)
         tools.addAction("Формула…", self.formula)
         schemes = QMenu(self)
@@ -175,6 +184,57 @@ class Editor(QMainWindow):
         self.edit.setTextCursor(cursor)
         self.edit.setFocus()
 
+    def sync_type(self):
+        try:
+            kind = document_type(extract_inputs(self.edit.toPlainText())[1])
+        except ValueError:
+            kind = None  # Не менять исходник при незавершённом редактировании JSON.
+        self.kind.setCurrentIndex(self.kind.findData(kind) if kind else -1)
+        for flag in ("--full", "--toc", "--duplex"):
+            self.flags[flag].setEnabled(kind in ("course", "diploma"))
+        self.details_action.setEnabled(kind is not None)
+
+    def select_type(self, index):
+        text = self.edit.toPlainText()
+        spans = {}
+        try:
+            body, data, _ = extract_inputs(text, spans=spans)
+        except ValueError as exc:
+            self.sync_type()
+            return self.error(exc)
+        kind = self.kind.itemData(index)
+        previous = data.get("document_type", "course")
+        start, end = spans.get("sto-metadata", (0, 0))
+        empty = not body.removeprefix(MARKDOWN_HEADER).strip()
+        if previous == kind and not empty:
+            return
+
+        # Меняем только нетронутую заготовку сразу после реквизитов.
+        # Текст пользователя и блоки источников остаются на своих местах.
+        insert_body = empty
+        try:
+            if not empty and end and isinstance(previous, str) and previous in TYPES:
+                lines = text.splitlines()
+                old = template_body(previous)
+                first = end
+                while first < len(lines) and not lines[first].strip():
+                    first += 1
+                stop = first + len(old.splitlines())
+                if (body.removeprefix(MARKDOWN_HEADER).strip() == old
+                        and "\n".join(lines[first:stop]) == old):
+                    end = stop
+                    insert_body = True
+            data["document_type"] = kind
+            if kind == "lab":
+                data.setdefault("lab_number", "1")
+            block = fenced("metadata", data)
+            if insert_body:
+                block += "\n\n" + template_body(kind) + "\n"
+        except OSError as exc:
+            self.sync_type()
+            return self.error(exc)
+        self.replace_block(start, end, block)
+
     def metadata(self):
         text = self.edit.toPlainText()
         spans = {}
@@ -193,16 +253,32 @@ class Editor(QMainWindow):
         scroll.setWidget(panel)
         layout.addWidget(scroll)
         fields = {}
-        for key, label in FIELDS.items():
+        labels = LAB_FIELDS if data.get("document_type") == "lab" else FIELDS
+        diploma = data.get("document_type") == "diploma"
+        if diploma:
+            labels = {key: value for key, value in FIELDS.items() if key != "discipline"}
+            labels.update(DIPLOMA_FIELDS)
+            labels["doc_designation"] = "Обозначение (ДР или БР)"
+            labels["program"] = "Код и название специальности или направления"
+        for key, label in labels.items():
             if key != "question":
                 fields[key] = QLineEdit(str(data.get(key, "")))
                 form.addRow(label, fields[key])
+        if diploma:
+            questions = data.get("questions", [])
+            if not isinstance(questions, list) or not all(isinstance(q, str) for q in questions):
+                return self.error("questions должен быть массивом строк")
+            items = QPlainTextEdit("\n".join(questions))
+            items.setMinimumHeight(110)
+            form.addRow("Вопросы задания (по одному на строку)", items)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
         if not dialog.exec():
             return
+        if diploma and items.document().isModified():
+            data["questions"] = [q.strip() for q in items.toPlainText().splitlines() if q.strip()]
         for key, field in fields.items():
             if field.isModified():
                 data[key] = field.text()
@@ -256,6 +332,8 @@ class Editor(QMainWindow):
     def replace_block(self, start, end, block):
         doc = self.edit.document()
         cursor = QTextCursor(doc)
+        if start == end == 0 and doc.firstBlock().text() == MARKDOWN_HEADER.strip():
+            start = end = 1
         cursor.setPosition(doc.findBlockByNumber(start).position())
         stop = doc.findBlockByNumber(end)
         cursor.setPosition(stop.position() if stop.isValid() else doc.characterCount()-1,
@@ -519,6 +597,7 @@ class Editor(QMainWindow):
         self.changed()
 
     def changed(self):
+        self.sync_type()
         self.scroll_sync.pause()
         self.ready = False
         self.statusBar().showMessage("Предпросмотр устарел")
@@ -548,7 +627,9 @@ class Editor(QMainWindow):
             self.discard_build()
             self.preview_error(f"Не удалось сохранить файлы предпросмотра в {base}\n{exc}")
             return
-        args = [flag for flag, box in self.flags.items() if box.isChecked()]
+        args = [flag for flag, box in self.flags.items() if box.isEnabled() and box.isChecked()]
+        if self.kind.currentData() == "diploma" and "--full" not in args:
+            args.extend(["--pdf-parts", "note"])
         if "--toc" not in args:
             args.append("--no-toc")
         self.statusBar().setToolTip("")
@@ -618,17 +699,22 @@ class Editor(QMainWindow):
         base = self.path.parent if self.path else Path.cwd()
         try:
             names = proposed_names(text)
-            options = ExportOptions(self)
+            lab = self.kind.currentData() == "lab"
+            options = ExportOptions(self, lab=lab)
+            options.duplex.setChecked(not lab and self.flags["--duplex"].isChecked())
             accepted = options.exec()
             parts = options.selected()
             split = options.separate.isChecked()
+            duplex = options.duplex.isChecked()
             options.deleteLater()
             if not accepted:
                 return
             targets = choose_targets(self, base, names, parts, split)
             if not targets:
                 return
-            flags = ["--toc" if self.flags["--toc"].isChecked() else "--no-toc"]
+            flags = ["--toc" if not lab and self.flags["--toc"].isChecked() else "--no-toc"]
+            if duplex:
+                flags.append("--duplex")
             if self.flags["--strict-refs"].isChecked():
                 flags.append("--strict-refs")
             if build_export(self, CONVERTER, text, base, flags, parts, targets):

@@ -1,0 +1,10 @@
+@page { size: A4; margin: 15mm 25mm 20mm; }
+body { margin: 0; font: 14pt/1.2 'Times New Roman', 'Liberation Serif', serif; }
+.lab-title { text-align: center; display: flex; flex-direction: column; height: 260mm; }
+.lab-title > div { flex: none; overflow-wrap: anywhere; }
+.university { margin-top: 3mm; }
+.department { text-align: right; font-size: 17pt; margin-top: 15mm; }
+.subject { font-size: 24pt; margin: 40mm 0 3mm; }
+.discipline { font-size: 17pt; margin-bottom: 3mm; }
+.signatures { text-align: right; margin: 0 0 30mm; padding-top: 10mm; }
+.lab-title > .spacer { flex: 1 0 0; }

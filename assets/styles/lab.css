@@ -1,0 +1,19 @@
+/* Симметричные поля и свободное расположение этапов по образцу LaTeX. */
+@page {
+    size: A4;
+    margin: 20mm 25mm;
+    @top-right { content: none; }
+    @bottom-center { content: counter(page); font: 12pt 'Times New Roman', serif; }
+}
+@page :first { margin: 20mm 25mm; }
+body, p { font-size: 12pt; line-height: 1.5; }
+h1, h2, h3, h4 {
+    text-indent: 0; text-align: left; text-transform: none;
+    font-weight: bold; margin: 1em 0 .45em;
+}
+h1 { font-size: 17pt; break-before: auto; }
+h1:first-child { margin-top: 0; }
+figure { margin: 4mm 0; text-indent: 0; }
+figure figcaption { font-size: 12pt; margin: 2mm 0 0; }
+img, .sto-figure svg { max-width: 100%; max-height: 180mm; object-fit: contain; }
+pre, .codehilite { font-size: 9pt; }

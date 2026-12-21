@@ -28,7 +28,8 @@ from inputs import extract_inputs
 from links import validate_links
 from references import install_references
 from typography import normalize_dashes
-from forms import PDF_PARTS, add_fields, form, load_fields, stamps
+from work_types import document_type, lab_title
+from forms import PDF_PARTS, add_fields, diploma_form, form, load_fields, stamps
 
 BASE_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = BASE_DIR.parent
@@ -54,6 +55,8 @@ def parse_args():
                         help="Автоматическое содержание (включено при --full)")
     parser.add_argument("--page-offset", type=int, default=0,
                         help="Число страниц перед собираемым документом")
+    parser.add_argument("--duplex", action="store_true",
+                        help="Зеркальные боковые поля для двусторонней печати")
 
     parser.add_argument("--svg-dir", type=Path, help="Сохранить схемы ТГТУ как отдельные SVG")
     parser.add_argument("--strict-refs", action="store_true", help="Ошибка при неиспользованных метках и источниках")
@@ -65,11 +68,23 @@ def parse_args():
     parser.add_argument("--no-hyphens", action="store_true", help="Отключить переносы слов")
 
     args = parser.parse_args()
+    try:
+        text, metadata, sources = extract_inputs(Path(args.input).read_text(encoding="utf-8-sig"))
+        kind = document_type(metadata)
+        fields, questions = load_fields(args, metadata)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    args.diploma = kind == "diploma"
+    if args.diploma and not (args.pdf_parts or args.title_page or args.assignment_page):
+        args.full = True
+    args.lab = kind == "lab"
+    if args.lab and (args.assignment_page or "assignment" in (args.pdf_parts or [])):
+        parser.error("В лабораторной работе нет отдельного листа задания.")
     if args.pdf_parts is None:
         args.pdf_parts = []
-        if args.full or args.title_page:
+        if args.lab or args.full or args.title_page:
             args.pdf_parts.append("title")
-        if args.full or args.assignment_page:
+        if not args.lab and (args.full or args.assignment_page):
             args.pdf_parts.append("assignment")
         args.pdf_parts.append("note")
     if args.split_pdf and not args.output:
@@ -79,18 +94,26 @@ def parse_args():
     if args.page_offset < 0:
         parser.error("--page-offset должен быть неотрицательным")
     if args.toc is None:
-        args.toc = args.full
-    try:
-        text, metadata, sources = extract_inputs(Path(args.input).read_text(encoding="utf-8-sig"))
-        fields, questions = load_fields(args, metadata)
-        return args, fields, questions, text, sources
-    except (OSError, ValueError) as exc:
-        parser.error(str(exc))
+        args.toc = args.full and not args.lab
+    return args, fields, questions, text, sources
 
 
 # ─── Утилиты ─────────────────────────────────────────────────────────
 
-def md_to_html(md_text: str, toc: bool = False, svg_dir=None, sources=None, strict=False) -> str:
+class DiplomaAbstract(markdown.treeprocessors.Treeprocessor):
+    """Аннотация предшествует содержанию и не входит в него (пп. 6.1, 6.6)."""
+
+    def run(self, root):
+        for node in root:
+            if node.tag == "h1":
+                if (node.text or "").strip().upper() == "АННОТАЦИЯ":
+                    node.tag = "div"
+                    node.set("class", "structural-element diploma-abstract")
+                break
+
+
+def md_to_html(md_text: str, toc: bool = False, svg_dir=None, sources=None, strict=False,
+               *, diploma=False) -> str:
     md_text, diagrams = prepare_diagrams(md_text, svg_dir)
     md_text = re.sub(r"(?m)^[ \t]*\\newpage[ \t]*$", "\n\n<div class=\"page-break\"></div>\n\n", md_text)
     md_text = preprocess_mermaid_fences(md_text)
@@ -98,6 +121,8 @@ def md_to_html(md_text: str, toc: bool = False, svg_dir=None, sources=None, stri
                   "footnotes", "attr_list", "md_in_html"]
     md = markdown.Markdown(extensions=extensions, extension_configs={"toc": {"toc_depth": 4}})
     install_references(md, diagrams, sources or {}, strict)
+    if diploma:
+        md.treeprocessors.register(DiplomaAbstract(md), "diploma-abstract", 5.5)
     body = md.convert(md_text)
     # Whitespace before an inline paragraph stretches after the generated marker.
     body = re.sub(r"(<li\b[^>]*>)[ \t\r\n]+(?=<p\b)", r"\1", body)
@@ -110,8 +135,13 @@ def md_to_html(md_text: str, toc: bool = False, svg_dir=None, sources=None, stri
         return body.replace(md.toc, '<div style="break-after: page"><div class="structural-element">'
                             'СОДЕРЖАНИЕ</div>' + md.toc + '</div>', 1)
     if toc and md.toc_tokens and not manual:
-        return ('<div style="break-after: page"><div class="structural-element">СОДЕРЖАНИЕ</div>'
-                + md.toc + '</div>' + body)
+        contents = ('<div style="break-after: page"><div class="structural-element">СОДЕРЖАНИЕ</div>'
+                    + md.toc + '</div>')
+        if diploma and 'class="structural-element diploma-abstract"' in body:
+            section = re.search(r"<h[1-6]\b", body)
+            if section:
+                return body[:section.start()] + '<div style="break-before: page">' + contents + '</div>' + body[section.start():]
+        return contents + body
     return body
 
 
@@ -182,7 +212,7 @@ def load_css(css_path: str, font_family: str, no_hyphens: bool) -> str:
     return css
 
 
-def shared_css():
+def shared_css(framed=True):
     faces = []
     for family, filename, style in (
         ("Times New Roman", "timesnewromanpsmt.ttf", "normal"),
@@ -193,6 +223,8 @@ def shared_css():
         if font_path.is_file():
             faces.append(f"@font-face {{ font-family: '{family}'; font-style: {style}; "
                          f"src: url('{font_path.as_uri()}'); }}")
+    if not framed:
+        return "\n".join(faces)
     return "\n".join(faces) + f"""
     @page {{
         background: url("{FRAME_SVG.as_uri()}") no-repeat;
@@ -203,11 +235,18 @@ def shared_css():
     """
 
 
-def render(body, css, base_url, fonts):
+def render(body, css, base_url, fonts, *, duplex=False, preceding_pages=0, framed=True):
     body = normalize_dashes(body)
+    if duplex and framed:
+        # WeasyPrint starts each render on a right page. Account for earlier
+        # parts of the PDF when choosing which side gets the swapped margins.
+        side = "right" if preceding_pages % 2 else "left"
+        # The frame background is anchored to the page content box, so it
+        # moves left with the margins, as does the running stamp.
+        css += f"\n@page :{side} {{ margin-left: 10mm; margin-right: 25mm; }}"
     doc = HTML(string=f'<!DOCTYPE html><html lang="ru"><body>{body}</body></html>',
                base_url=base_url)
-    style = CSS(string=shared_css() + css, base_url=base_url, font_config=fonts)
+    style = CSS(string=shared_css(framed) + css, base_url=base_url, font_config=fonts)
     document = doc.render(stylesheets=[style], font_config=fonts)
     label_table_fragments(document)
     return document
@@ -248,32 +287,47 @@ def main():
     fonts = FontConfiguration()
     documents = {}
     front_count = 0
+    print_offset = args.page_offset if not args.split_pdf else 0
     for part in ("title", "assignment"):
         if part not in args.pdf_parts:
             continue
         assignment = part == "assignment"
-        document = render(form(fields, questions, assignment=assignment, duplex=args.assignment_duplex),
-                          (STYLES_DIR / "forms.css").read_text(encoding="utf-8"),
-                          str(base), fonts)
+        if args.lab:
+            front = lab_title(fields)
+        elif args.diploma:
+            front = diploma_form(fields, questions, assignment=assignment)
+        else:
+            front = form(fields, questions, assignment=assignment, duplex=args.assignment_duplex)
+        style = STYLES_DIR / ("lab_title.css" if args.lab else "forms.css")
+        document = render(front, load_css(style, args.font_family, args.no_hyphens),
+                          str(base), fonts, duplex=args.duplex,
+                          preceding_pages=print_offset, framed=not args.lab)
         if not assignment and len(document.pages) != 1:
             raise SystemExit("Титульный лист не помещается на одну страницу. Сократите поля.")
         if assignment and args.assignment_duplex and len(document.pages) != 2:
             raise SystemExit("Задание не помещается на двух сторонах листа. Сократите поля.")
         documents[part] = document
         front_count += len(document.pages)
+        if not args.split_pdf:
+            print_offset += len(document.pages)
 
     if "note" in args.pdf_parts:
         try:
-            body = md_to_html(text, args.toc, args.svg_dir, sources, args.strict_refs)
+            body = md_to_html(text, args.toc, args.svg_dir, sources, args.strict_refs, diploma=args.diploma)
             validate_links(body, base, args.check_urls)
         except ValueError as exc:
             raise SystemExit(f"Ошибка в {path.name}: {exc}") from exc
         body = render_mermaid_blocks(body)
         css = load_css(args.css or STYLES_DIR / "tgtu_style_framed.css",
                        args.font_family, args.no_hyphens)
-        css += (STYLES_DIR / "stamps.css").read_text(encoding="utf-8")
+        if args.lab:
+            css += load_css(STYLES_DIR / "lab.css", args.font_family, args.no_hyphens)
+        else:
+            css += (STYLES_DIR / "stamps.css").read_text(encoding="utf-8")
+            body = stamps(fields) + body
         css += f"\n@page:first {{ counter-reset: page {args.page_offset + front_count}; }}"
-        note = render(stamps(fields) + body, css, str(base), fonts)
+        note = render(body, css, str(base), fonts, framed=not args.lab,
+                      duplex=args.duplex, preceding_pages=print_offset)
         documents["note"] = note
 
     if args.split_pdf:

@@ -1,8 +1,10 @@
-"""Бланки курсовой работы и основные надписи пояснительной записки ТГТУ."""
+"""Бланки курсовой и выпускной работ и основные надписи пояснительной записки ТГТУ."""
 
 from datetime import date
 from html import escape
 import re
+
+from work_types import LAB_FIELDS
 
 
 
@@ -37,21 +39,41 @@ FIELDS = {
 }
 
 
+DIPLOMA_FIELDS = {
+    "specialization": "Специализация или профиль",
+    "order_number": "Номер приказа об утверждении темы",
+    "order_date": "Дата приказа",
+    **{f"consultant_{i}": f"Консультант {i} (инициалы и фамилия)" for i in range(1, 4)},
+    **{f"section_{i}": f"Раздел консультанта {i}" for i in range(1, 4)},
+}
+
+
+def designation_for(kind, value):
+    designation = value.strip() or DEFAULT_DESIGNATION
+    if kind == "diploma":
+        # При смене типа в редакторе исходный код курсовой сохраняется в JSON.
+        return re.sub(r"\bКР(?=\s+(?:ТЭ|ДЭ)\b|$)", "ДР", designation)
+    return designation
+
+
 def add_fields(parser):
     parser.add_argument("--full", action="store_true", help="Добавить титульный лист и задание")
     parser.add_argument("--title-page", action="store_true", help="Добавить титульный лист")
     parser.add_argument("--assignment-page", action="store_true", help="Добавить лист задания")
     parser.add_argument("--assignment-duplex", action="store_true",
-                        help="Разместить графический материал и подписи на обороте задания (Г6)")
-    for field, description in FIELDS.items():
+                        help="Разместить графический материал и подписи на обороте задания (Г1, Г3, Г6)")
+    for field, description in (FIELDS | DIPLOMA_FIELDS).items():
         parser.add_argument("--" + field.replace("_", "-"), help=description,
                             action="append" if field == "question" else "store")
 
 
 def load_fields(args, embedded):
     data = embedded.copy()
+    kind = data.pop("document_type", "course")
+    for name in LAB_FIELDS.keys() - FIELDS.keys():
+        data.setdefault(name, "")
     if data:
-        unknown = data.keys() - (FIELDS.keys() - {"question"} | {"questions"})
+        unknown = data.keys() - (FIELDS.keys() - {"question"} | {"questions"} | LAB_FIELDS.keys() | DIPLOMA_FIELDS.keys())
         if unknown:
             raise ValueError("Неизвестные поля JSON: " + ", ".join(sorted(unknown)))
     questions = data.pop("questions", [])
@@ -59,12 +81,12 @@ def load_fields(args, embedded):
         raise ValueError("questions должен быть массивом строк")
     if not all(isinstance(value, str) for value in data.values()):
         raise ValueError("Значения полей, кроме questions, должны быть строками")
-    for key in FIELDS:
+    for key in FIELDS.keys() | DIPLOMA_FIELDS.keys():
         if key != "question":
             data[key] = (getattr(args, key) or data.get(key, "")).strip()
     data["year"] = data["year"] or str(date.today().year)
     data["doc_title"] = data["doc_title"] or "Пояснительная записка"
-    designation = data["doc_designation"] or DEFAULT_DESIGNATION
+    designation = designation_for(kind, data["doc_designation"])
     match = re.search(r"\s+(ТЭ|ДЭ)(?:-(?:ПЗ|ТЛ|ЗД))?$", designation)
     data["work"] = designation[:match.start()] if match else designation
     data["code"] = data["work"] + " " + (match[1] if match else "ТЭ")
@@ -174,3 +196,49 @@ def stamps(d):
         {cell(70, 0, 105, 15, d["pz"], "code")}
         {cell(175, 0, 10, 5, "Лист")}{cell(175, 5, 10, 10, "", "sheet")}
         </div>"""
+
+
+def diploma_form(d, questions, *, assignment):
+    """СТО 07–2017, приложения В3/Г3 и В1/Г1."""
+    bachelor = bool(re.search(r"\bБР$", d["work"]))
+    program = "по направлению подготовки" if bachelor else "по специальности"
+    profile = "Профиль" if bachelor else "Специализация"
+    agreed = approval("СОГЛАСОВАНО", "Главный специалист предприятия", d["agreed_by"]) if d["agreed_by"] else ""
+    header = f"""<header>Министерство науки и высшего образования Российской Федерации<br>
+        Федеральное государственное бюджетное образовательное учреждение высшего образования<br>
+        «ТАМБОВСКИЙ ГОСУДАРСТВЕННЫЙ ТЕХНИЧЕСКИЙ УНИВЕРСИТЕТ»</header>
+        {line("Кафедра", d["department"], "department")}
+        <div class="approvals">{agreed}{approval("УТВЕРЖДАЮ", "Заведующий кафедрой", d["head"])}</div>"""
+    education = line(program, d["program"], "degree") + line(profile, d["specialization"], "degree")
+    suffix = "ЗД" if assignment else "ТЛ"
+    author = f"""<div class="author">{signature("Автор работы", d["author"])}
+        {line("Группа", d["group"])}</div>
+        {line("Обозначение работы", d["work"], "designation")}
+        {line("Обозначение документа", d["code"] + "-" + suffix, "designation")}"""
+    if not assignment:
+        name = "БАКАЛАВРСКАЯ РАБОТА" if bachelor else "ДИПЛОМНАЯ РАБОТА"
+        supervisor = "Руководитель работы" if bachelor else "Руководитель дипломной работы"
+        consultants = "".join(
+            signature(f"{i}. " + (d[f"section_{i}"] or "______________________"), d[f"consultant_{i}"])
+            for i in range(1, 4))
+        return f"""<section class="degree-title">{header}<h1>{name}</h1>
+            <div class="topic">на тему</div>{line("", d["topic"], "subject")}
+            {education}{author}<div class="signatures">{signature(supervisor, d["supervisor"])}
+            <div class="prompt">Консультанты по разделам</div>{consultants}
+            {signature("Нормоконтролёр", d["controller"])}</div>
+            <div class="city">Тамбов {d["year"]}</div></section>"""
+
+    name = "БАКАЛАВРСКУЮ" if bachelor else "ДИПЛОМНУЮ"
+    items = "".join(line("", f"{i}.  {q}") for i, q in enumerate(questions, 1))
+    order = f'№ {d["order_number"] or "_____"} от {d["order_date"] or "«____» __________ 20___ г."}'
+    return f"""<section class="degree-assignment">{header}
+        <h1>ЗАДАНИЕ<br>НА {name} РАБОТУ</h1>{education}
+        {line("Тема", d["topic"], "subject")}{line("Утверждена приказом", order)}
+        {author}{line("Срок представления работы к защите", d["deadline"])}
+        {line("Исходные данные для проектирования (исследования)", d["initial_data"], "initial")}
+        <div class="prompt">Перечень подлежащих разработке вопросов</div>
+        {items or "".join(line("", str(i)) for i in range(1, 9))}
+        <div class="assignment-back">Перечень графического материала для разработки</div>
+        {line("", d["graphics"], "graphics")}
+        <div class="signatures">{signature("Руководитель работы", d["supervisor"])}
+        {signature("Задание принял к исполнению", d["author"])}</div></section>"""

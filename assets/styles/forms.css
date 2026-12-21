@@ -53,3 +53,21 @@ h1 { font-family: "Liberation Serif", "Times New Roman", serif; margin: 0 0 2mm;
 .assignment .signature + .signature { margin-top: 8mm; }
 .assignment-back { break-before: page; line-height: 7mm; }
 .assignment-back ~ .signatures { margin-top: 20mm; }
+
+/* ВКР. Титул В1/В3 и лист задания Г1/Г3 с продолжением. */
+.degree-title .approvals { margin: 8mm 0; }
+.degree-title .subject { margin-bottom: 5mm; }
+.degree-title .subject i { min-height: 21mm; }
+.degree-title .degree i { min-height: 14mm; }
+.degree-title .author { margin: 4mm 0; }
+.degree-title .signatures { margin-top: 5mm; }
+.degree-title .signature + .signature { margin-top: 3mm; }
+.degree-title .city { margin-top: 8mm; }
+.degree-assignment .approvals { margin: 4mm 0; }
+.degree-assignment .approval .signature { margin: 2mm 0; }
+.degree-assignment .author { margin: 3mm 0 1mm; }
+.degree-assignment .degree i { min-height: 14mm; }
+.degree-assignment .subject i { min-height: 14mm; }
+.degree-assignment .initial i { min-height: 14mm; }
+.degree-assignment .graphics i { min-height: 28mm; }
+.degree-assignment .signature + .signature { margin-top: 10mm; }

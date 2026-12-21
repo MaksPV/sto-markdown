@@ -11,28 +11,36 @@ from PySide6.QtWidgets import (
     QProgressDialog, QRadioButton, QVBoxLayout,
 )
 
-from forms import DEFAULT_DESIGNATION, PDF_PARTS
+from forms import PDF_PARTS, designation_for
 from inputs import extract_inputs
+from work_types import document_type
 
 
 def proposed_names(text):
     _, metadata, _ = extract_inputs(text)
+    kind = document_type(metadata)
+    if kind == "lab":
+        name = "ЛР " + str(metadata.get("lab_number", "")) + " " + str(metadata.get("discipline", ""))
+        name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
+        return {"title": name + " — титул.pdf", "note": name + ".pdf"}
     designation = metadata.get("doc_designation", "")
     if not isinstance(designation, str):
         raise ValueError("Обозначение документа должно быть строкой.")
-    base = re.sub(r"\s*-(?:ТЛ|ЗД|ПЗ)$", "", designation.strip(), flags=re.IGNORECASE)
-    base = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base).strip(" .") or DEFAULT_DESIGNATION
+    base = re.sub(r"\s*-(?:ТЛ|ЗД|ПЗ)$", "", designation_for(kind, designation), flags=re.IGNORECASE)
+    base = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base).strip(" .") or designation_for(kind, "")
     return {part: f"{base}-{suffix}.pdf" for part, (_, suffix) in PDF_PARTS.items()}
 
 
 class ExportOptions(QDialog):
-    def __init__(self, parent):
+    def __init__(self, parent, *, lab=False):
         super().__init__(parent)
         self.setWindowTitle("Экспорт PDF")
         layout = QVBoxLayout(self)
         self.parts = {}
         for part, (label, _) in PDF_PARTS.items():
-            box = QCheckBox(label)
+            if lab and part == "assignment":
+                continue
+            box = QCheckBox("Текст отчёта" if lab and part == "note" else label)
             box.setChecked(True)
             layout.addWidget(box)
             self.parts[part] = box
@@ -42,6 +50,9 @@ class ExportOptions(QDialog):
         layout.addSpacing(8)
         layout.addWidget(self.combined)
         layout.addWidget(self.separate)
+        self.duplex = QCheckBox("Двусторонняя печать")
+        layout.addWidget(self.duplex)
+        self.duplex.setVisible(not lab)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Save).setText("Сохранить…")
         buttons.accepted.connect(self.accept)
