@@ -30,6 +30,7 @@ from references import install_references, table_continuation
 from typography import normalize_dashes
 from project_sheets import drawing, extract_sheets, inventory
 from work_types import WORKS, document_type, lab_title
+import course_pack
 from forms import PDF_PARTS, add_fields, diploma_form, form, load_fields, stamps
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -48,6 +49,7 @@ def parse_args():
     parser.add_argument("-o", "--output", type=str, default=None,
                         help="Выходной файл PDF или DOCX (по умолчанию: <имя_входного>.pdf)")
     parser.add_argument("--base-dir", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--submission", action="store_true", help="Добавить УЛ, этикетки и перечень курсовой работы")
     parser.add_argument("--parts", "--pdf-parts", dest="pdf_parts", nargs="+", choices=PDF_PARTS,
                         help="Выбор частей документа, например --parts note для отдельной ПЗ")
     parser.add_argument("--split-pdf", action="store_true", help=argparse.SUPPRESS)
@@ -99,6 +101,10 @@ def parse_args():
         args.pdf_parts.append("note")
         if args.sheets and args.full:
             args.pdf_parts.extend(["inventory", "drawings"])
+    if args.submission:
+        args.pdf_parts.extend(course_pack.PARTS)
+    if kind != "course" and course_pack.PARTS.keys() & set(args.pdf_parts):
+        parser.error("УЛ, этикетки и перечень доступны для курсовой работы.")
     if args.split_pdf and args.split_docx:
         parser.error("Выберите один формат экспорта.")
     args.split = args.split_pdf or args.split_docx
@@ -305,6 +311,7 @@ def main():
     print_offset = args.page_offset if not args.split else 0
     selected = set(args.pdf_parts)
     with_list = "inventory" in selected
+    count_disk = "storage" in selected and not fields["disk_pages"]
     project_css = load_css(STYLES_DIR / "project.css", args.font_family, args.no_hyphens)
     project_css += (STYLES_DIR / "stamps.css").read_text(encoding="utf-8")
 
@@ -321,7 +328,7 @@ def main():
                 if not args.split:
                     print_offset += len(documents[part].pages)
             continue
-        if part not in selected and not with_list:
+        if part not in selected and not with_list and not count_disk:
             continue
         assignment = part == "assignment"
         if args.lab:
@@ -350,7 +357,7 @@ def main():
         if not args.split:
             print_offset += len(document.pages)
 
-    if "note" in selected or with_list:
+    if "note" in selected or with_list or count_disk:
         try:
             body = md_to_html(text, args.toc, args.svg_dir, sources, args.strict_refs, diploma=args.diploma)
             validate_links(body, base, args.check_urls)
@@ -390,6 +397,15 @@ def main():
                 raise SystemExit(f"Схема {sheet.code} не помещается на лист.")
             pages.extend(doc.pages)
         documents["drawings"] = doc.copy(pages)
+    if count_disk:
+        fields["disk_pages"] = str(sum(len(documents[key].pages) for key in ("title", "assignment", "note")))
+    for part in course_pack.PARTS:
+        if part in selected:
+            css = course_pack.CSS + f"body {{font-family:'{args.font_family}'}}"
+            document = render("".join(course_pack.html(part, fields)), css, str(base), fonts, framed=False)
+            if part == "ul" and len(document.pages) != 1:
+                raise SystemExit("УЛ не помещается на один лист. Сократите тему или реквизиты.")
+            documents[part] = document
     documents = {k: v for k, v in documents.items() if k in selected}
 
     docx = args.split_docx or (not args.split and Path(output).suffix.lower() == ".docx")

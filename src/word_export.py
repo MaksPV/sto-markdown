@@ -230,6 +230,7 @@ def write_forms(doc, document):
 
 
 def write_docx(parts, target, fields, note_offset, duplex, font):
+    import course_pack
     doc = Document()
     normal = doc.styles['Normal']
     normal.font.name = font
@@ -255,6 +256,9 @@ def write_docx(parts, target, fields, note_offset, duplex, font):
                 for part in (section.header, section.footer, section.even_page_header, section.even_page_footer):
                     part.is_linked_to_previous = False
                 section.different_first_page_header_footer = False
+            if name in course_pack.PARTS:
+                course_pack.write_word(doc, section, name, fields)
+                continue
             if name in ('title', 'assignment'):
                 front(doc, section, document, duplex)
                 continue

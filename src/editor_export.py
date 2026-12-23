@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QProgressDialog, QRadioButton, QVBoxLayout,
 )
 
+import course_pack
 from forms import PDF_PARTS, designation_for
 from inputs import extract_inputs
 from project_sheets import extract_sheets
@@ -30,12 +31,17 @@ def proposed_names(text):
     base = re.sub(r"\s*-(?:ТЛ|ЗД|ПЗ)$", "", designation_for(kind, designation), flags=re.IGNORECASE)
     base = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base).strip(" .") or designation_for(kind, "")
     _, sheets = extract_sheets(body, WORKS[kind].project)
-    return {part: (base.rsplit(" ", 1)[0] + " 2D.pdf" if part == "drawings" else f"{base}-{suffix}.pdf")
-            for part, (_, suffix) in PDF_PARTS.items() if sheets or part not in ("inventory", "drawings")}
+    names = {part: (base.rsplit(" ", 1)[0] + " 2D.pdf" if part == "drawings" else f"{base}-{suffix}.pdf")
+            for part, (_, suffix) in PDF_PARTS.items() if part not in course_pack.PARTS
+            and (sheets or part not in ("inventory", "drawings"))}
+    if kind == "course":
+        for key, (_, suffix) in course_pack.PARTS.items():
+            names[key] = base.rsplit(" ", 1)[0] + " " + suffix + ".pdf"
+    return names
 
 
 class ExportOptions(QDialog):
-    def __init__(self, parent, *, lab=False, sheets=False):
+    def __init__(self, parent, *, lab=False, sheets=False, course=False):
         super().__init__(parent)
         self.setWindowTitle("Экспорт")
         layout = QVBoxLayout(self)
@@ -46,10 +52,12 @@ class ExportOptions(QDialog):
         for part, (label, _) in PDF_PARTS.items():
             if part in ("inventory", "drawings") and not sheets:
                 continue
+            if part in course_pack.PARTS and not course:
+                continue
             if lab and part == "assignment":
                 continue
             box = QCheckBox("Текст отчёта" if lab and part == "note" else label)
-            box.setChecked(True)
+            box.setChecked(part not in course_pack.PARTS)
             layout.addWidget(box)
             self.parts[part] = box
         self.combined = QRadioButton("Один файл")

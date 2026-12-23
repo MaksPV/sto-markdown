@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSplitter, QToolButton, QVBoxLayout, QWidget,
 )
 
+import course_pack
 from forms import COMMISSION, DIPLOMA_FIELDS, FIELDS
 from work_types import LAB_FIELDS, TYPES, WORKS, document_type, template_body
 from inputs import extract_inputs, parse_object
@@ -257,7 +258,7 @@ class Editor(QMainWindow):
         kind = document_type(data)
         diploma = WORKS[kind].graduate
         if kind == "course":
-            labels = {key: value for key, value in FIELDS.items() if key != "graphics"}
+            labels = {key: value for key, value in FIELDS.items() if key != "graphics"} | course_pack.FIELDS
         elif kind == "course_project":
             labels = FIELDS | COMMISSION
         if diploma:
@@ -709,7 +710,7 @@ class Editor(QMainWindow):
         try:
             names = proposed_names(text)
             lab = self.kind.currentData() == "lab"
-            options = ExportOptions(self, lab=lab, sheets="drawings" in names)
+            options = ExportOptions(self, lab=lab, sheets="drawings" in names, course="ul" in names)
             options.duplex.setChecked(not lab and self.flags["--duplex"].isChecked())
             accepted = options.exec()
             fmt = options.format_box.currentText()

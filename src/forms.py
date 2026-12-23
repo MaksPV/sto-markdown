@@ -4,6 +4,7 @@ from datetime import date
 from html import escape
 import re
 
+import course_pack
 from work_types import LAB_FIELDS, WORKS
 
 
@@ -15,6 +16,7 @@ PDF_PARTS = {
     "assignment": ("Задание", "ЗД"),
     "note": ("Пояснительная записка", "ПЗ"),
     "drawings": ("Графическая часть", "2D"),
+    **course_pack.PARTS,
 }
 
 
@@ -60,7 +62,7 @@ def designation_for(kind, value):
     return f"{prefix} {WORKS[kind].code} {match[1] if match else 'ТЭ'}"
 
 
-ALL_FIELDS = FIELDS | DIPLOMA_FIELDS | COMMISSION | LAB_FIELDS
+ALL_FIELDS = FIELDS | course_pack.FIELDS | DIPLOMA_FIELDS | COMMISSION | LAB_FIELDS
 
 
 def add_fields(parser):
