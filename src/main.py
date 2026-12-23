@@ -329,14 +329,19 @@ def main():
         elif args.diploma:
             front = diploma_form(fields, questions, assignment=assignment)
         else:
-            front = form(fields, questions, assignment=assignment, duplex=args.assignment_duplex)
+            front = form(fields, questions, assignment=assignment)
         style = STYLES_DIR / ("lab_title.css" if args.lab else "forms.css")
-        document = render(front, load_css(style, args.font_family, args.no_hyphens),
-                          str(base), fonts, duplex=args.duplex,
+        css = load_css(style, args.font_family, args.no_hyphens)
+        document = render(front, css, str(base), fonts, duplex=args.duplex,
                           preceding_pages=print_offset, framed=not args.lab)
+        if assignment and fields["kind"] == "course" and len(document.pages) == 2:
+            compact = render(form(fields, questions, assignment=True, compact=True),
+                             css, str(base), fonts, duplex=args.duplex, preceding_pages=print_offset)
+            if len(compact.pages) == 1:
+                document = compact
         if not assignment and len(document.pages) != 1:
             raise SystemExit("Титульный лист не помещается на одну страницу. Сократите поля.")
-        if assignment and args.assignment_duplex and len(document.pages) != 2:
+        if assignment and args.assignment_duplex and len(document.pages) > 2:
             raise SystemExit("Задание не помещается на двух сторонах листа. Сократите поля.")
         documents[part] = document
         if part not in selected:

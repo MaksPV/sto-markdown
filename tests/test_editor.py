@@ -372,6 +372,30 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(editor.edit.font().pointSize(), size)
         self.assertEqual(editor.edit.toPlainText(), source)
 
+    def test_course_questions_without_graphics(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QLabel, QPlainTextEdit
+        from inputs import extract_inputs
+
+        editor = self.window
+        editor.edit.setPlainText('```sto-metadata\n{"graphics": "Схема", "questions": ["Анализ"]}\n```')
+        labels = []
+
+        def edit_questions():
+            dialog = self.app.activeModalWidget()
+            labels.extend(label.text() for label in dialog.findChildren(QLabel))
+            items = dialog.findChild(QPlainTextEdit)
+            if items:
+                items.insertPlainText("1. ")
+            dialog.accept()
+
+        QTimer.singleShot(0, edit_questions)
+        editor.metadata()
+        self.assertNotIn("Перечень графического материала", labels)
+        data = extract_inputs(editor.edit.toPlainText())[1]
+        self.assertEqual(data["graphics"], "Схема")
+        self.assertEqual(data["questions"], ["1. Анализ"])
+
     def test_export_docx_draft(self):
         from unittest.mock import patch
         from PySide6.QtCore import QTimer

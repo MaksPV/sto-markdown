@@ -79,3 +79,28 @@ h1 { font-family: "Liberation Serif", "Times New Roman", serif; margin: 0 0 2mm;
 .course-project.title .signature + .signature { margin-top: 2mm; }
 .course-project.title .grade { margin-top: 3mm; }
 .course-project.title .city { margin-top: 6mm; }
+
+/* Задание на курсовую работу. Продолжение записи занимает всю строку. */
+.course-task .task-deadline { margin: 1mm 0 3mm; line-height: 7mm; }
+.task-entry, .task-question { line-height: 7mm; overflow-wrap: anywhere; }
+.task-entry, .task-question i {
+    background: linear-gradient(transparent 5.15mm, black 5.15mm, black 5.45mm, transparent 5.45mm)
+                0 0 / 100% 7mm;
+}
+.task-entry span { background: white; padding-bottom: 1mm; }
+.course-task .prompt { margin-top: 3mm; }
+.task-question { display: flex; break-inside: avoid; margin: 1mm 0; }
+.task-question span { width: 5.5mm; text-align: right; margin-right: 1mm; }
+.task-question i { flex: 1; min-width: 0; min-height: 7mm; }
+.course-task .signatures { margin: 14mm 0 0 5mm; }
+.course-task .signature + .signature { margin-top: 4mm; }
+.course-task .signatures .sign { width: 38mm; margin-right: 3mm; }
+.course-task .signatures .name { width: 56mm; }
+.course-task .signatures .name i { font-style: normal; }
+
+/* Сокращаем только интервалы, если иначе подписи уходят на отдельный лист. */
+.course-task.compact .approvals { margin: 2mm 0; }
+.course-task.compact .approval .signature { margin: 1mm 0; }
+.course-task.compact .discipline i { min-height: 7mm; }
+.course-task.compact .program { margin-top: 1mm; }
+.course-task.compact .hint { margin-bottom: 1mm; }

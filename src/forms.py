@@ -68,7 +68,7 @@ def add_fields(parser):
     parser.add_argument("--title-page", action="store_true", help="Добавить титульный лист")
     parser.add_argument("--assignment-page", action="store_true", help="Добавить лист задания")
     parser.add_argument("--assignment-duplex", action="store_true",
-                        help="Разместить графический материал и подписи на обороте задания (Г1, Г3, Г6)")
+                        help="Проверить, что задание помещается на двух сторонах листа")
     for field, description in ALL_FIELDS.items():
         parser.add_argument("--" + field.replace("_", "-"), help=description,
                             action="append" if field == "question" else "store")
@@ -117,7 +117,25 @@ def approval(label, role, name):
         «____» ______________ 20___ г.</div>"""
 
 
-def form(d, questions, *, assignment, duplex=False):
+def course_task(d, questions):
+    """Нижняя часть задания на курсовую работу."""
+    deadline = d["deadline"] or f'«____» ______________ {d["year"]} г.'
+
+    items = "".join(
+        f'<div class="task-question"><span>{i}</span><i>{q}</i></div>'
+        for i, q in enumerate(questions or [""] * 4, 1))
+    return f"""
+        <div class="task-deadline">Срок представления работы к защите    {deadline}</div>
+        <div class="task-entry"><span>Исходные данные для проектирования (исследования)</span> <i>{d["initial_data"]}</i></div>
+        <div class="prompt">Перечень подлежащих разработке вопросов:</div>
+        {items}
+        <div class="signatures">
+        {signature("Руководитель работы", d["supervisor"])}
+        {signature("Задание принял к исполнению", d["author"])}
+        </div>"""
+
+
+def form(d, questions, *, assignment, compact=False):
     work = WORKS[d["kind"]]
     noun = "проекта" if work.project else "работы"
     agreed = ""
@@ -127,21 +145,23 @@ def form(d, questions, *, assignment, duplex=False):
     if assignment:
         kind, suffix, title = "assignment", "ЗД", "ЗАДАНИЕ<br>НА " + work.assignment.upper()
         author = ""
-        items = "".join(line("", f"{n}  {q}") for n, q in enumerate(questions, 1))
-        graphics = line("Перечень графического материала для разработки", d["graphics"]) if d["graphics"] else ""
-        if duplex or work.project:
+        if not work.project:
+            kind += " course-task compact" if compact else " course-task"
+            end = course_task(d, questions)
+        else:
+            items = "".join(line("", f"{n}  {q}") for n, q in enumerate(questions, 1))
             graphics = ('<div class="assignment-back">Перечень графического материала для разработки</div>'
                         + line("", d["graphics"]) + line("") * 3)
-        end = f"""
-            {line(f"Срок представления {noun} к защите", d["deadline"], "deadline")}
-            {line("Исходные данные для проектирования (исследования)", d["initial_data"])}
-            <div class="prompt">Перечень подлежащих разработке вопросов:</div>
-            {items or line("") * 4}
-            {graphics}
-            <div class="signatures">
-            {signature(f"Руководитель {noun}", d["supervisor"])}
-            {signature("Задание принял к исполнению", d["author"])}
-            </div>"""
+            end = f"""
+                {line(f"Срок представления {noun} к защите", d["deadline"], "deadline")}
+                {line("Исходные данные для проектирования (исследования)", d["initial_data"])}
+                <div class="prompt">Перечень подлежащих разработке вопросов:</div>
+                {items or line("") * 4}
+                {graphics}
+                <div class="signatures">
+                {signature(f"Руководитель {noun}", d["supervisor"])}
+                {signature("Задание принял к исполнению", d["author"])}
+                </div>"""
     else:
         kind, suffix, title = "title", "ТЛ", work.label.upper()
         committee = ""

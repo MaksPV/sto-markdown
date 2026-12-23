@@ -79,7 +79,7 @@ count = len(rows)
 - Документ — `doc_designation`, `doc_title`, `short_topic`. Суффиксы бланков к обозначению добавляются автоматически.
 - Обучение — `department`, `department_short`, `program`, `discipline`.
 - Подписи — `head`, `supervisor`, `controller`, `agreed_by`.
-- Задание — `deadline`, `initial_data`, `graphics`.
+- Задание — `deadline`, `initial_data`, `questions`. Перечень `graphics` используется в проектах и ВКР. В курсовой работе он не выводится.
 
 Включение бланков и содержания задаётся в редакторе или параметрами конвертера. Не добавляй флаги сборки в JSON реквизитов.
 

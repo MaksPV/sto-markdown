@@ -130,6 +130,24 @@ class WordExport(unittest.TestCase):
                         self.assertEqual(any(p.paragraph_format.page_break_before for p in doc.paragraphs),
                                          kind != 'single')
 
+    def test_course_assignment(self):
+        path = self.root / 'assignment.docx'
+        self.convert(ROOT / 'samples/single.md', path, '--parts', 'assignment',
+                     '--graphics', 'Схема навигации', '--assignment-duplex')
+        doc = Document(path)
+        self.assertNotIn('графического материала', doc.element.xml)
+        self.assertNotIn('Схема навигации', doc.element.xml)
+        entries = [p for p in doc.paragraphs if p.text.startswith(('Исходные данные', '1 ', '2 ', '3 '))]
+        self.assertEqual(len(entries), 4)
+        for p in entries:
+            self.assertFalse(p.runs[0].italic)
+            self.assertTrue(p.runs[1].italic and p.runs[1].underline)
+            self.assertTrue(p.text.endswith('\t'))
+        signatures = doc.tables[-1]
+        self.assertEqual(signatures.cell(0, 3).text, 'В.В. Примеров')
+        self.assertEqual(signatures.cell(2, 3).text, 'Б.Б. Примеров')
+        self.assertNotIn('w:bottom', signatures.cell(0, 2)._tc.xml)
+
     def test_split_lab(self):
         self.convert(ROOT / 'samples/lab.md', self.root, '--split-docx')
         self.assertEqual({p.name for p in self.root.iterdir()}, {'title.docx', 'note.docx'})

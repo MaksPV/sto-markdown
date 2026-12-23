@@ -76,10 +76,23 @@ class CoursePDF(unittest.TestCase):
             self.assertTrue(page.startswith(f"{number + 2}\n"))
             self.assertRegex(page, rf"КР ТЭ-ПЗ\s+{number}\s*\n")
 
+    def test_course_assignment(self):
+        fields = dict(SAMPLE, graphics="Схема навигации", deadline="", year="2026",
+                      initial_data="Учебные материалы и учебное электронное пособие по переводу",
+                      questions=[f"Разработать раздел {n}" for n in range(1, 8)])
+        for flags in ([], ["--assignment-duplex"]):
+            with self.subTest(flags=flags):
+                page, = self.generate("--pdf-parts", "assignment", *flags, metadata=fields)
+                self.assertNotIn("графического материала", page)
+                self.assertNotIn("Схема навигации", page)
+                self.assertIn("«____» ______________ 2026 г.", page)
+                self.assertIn("7 Разработать раздел 7", page)
+                self.assertIn("Задание принял", page)
+
     def test_assignment_duplex(self):
-        fields = dict(SAMPLE, graphics="Схема навигации")
+        fields = dict(SAMPLE, document_type="course_project", graphics="Схема навигации")
         _, front, back, toc, *_ = self.generate("--full", "--assignment-duplex", metadata=fields)
-        self.assertIn("КР ТЭ-ЗД", front)
+        self.assertIn("КП ТЭ-ЗД", front)
         self.assertNotIn("Схема навигации", front)
         self.assertIn("Схема навигации", back)
         self.assertIn("Задание принял", back)

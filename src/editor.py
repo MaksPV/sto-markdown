@@ -256,7 +256,9 @@ class Editor(QMainWindow):
         labels = LAB_FIELDS if data.get("document_type") == "lab" else FIELDS
         kind = document_type(data)
         diploma = WORKS[kind].graduate
-        if kind == "course_project":
+        if kind == "course":
+            labels = {key: value for key, value in FIELDS.items() if key != "graphics"}
+        elif kind == "course_project":
             labels = FIELDS | COMMISSION
         if diploma:
             labels = {key: value for key, value in FIELDS.items() if key != "discipline"}
@@ -267,7 +269,7 @@ class Editor(QMainWindow):
             if key != "question":
                 fields[key] = QLineEdit(str(data.get(key, "")))
                 form.addRow(label, fields[key])
-        if diploma or WORKS[kind].project:
+        if kind != "lab":
             questions = data.get("questions", [])
             if not isinstance(questions, list) or not all(isinstance(q, str) for q in questions):
                 return self.error("questions должен быть массивом строк")
@@ -280,7 +282,7 @@ class Editor(QMainWindow):
         layout.addWidget(buttons)
         if not dialog.exec():
             return
-        if (diploma or WORKS[kind].project) and items.document().isModified():
+        if kind != "lab" and items.document().isModified():
             data["questions"] = [q.strip() for q in items.toPlainText().splitlines() if q.strip()]
         for key, field in fields.items():
             if field.isModified():

@@ -84,7 +84,44 @@ def signature(doc, node, group=None):
         cell.paragraphs[0].paragraph_format.keep_with_next = True
 
 
-def line(doc, node, labels, degree):
+def task_line(doc, node, question):
+    """Use one flowing Word paragraph so wrapped input returns to the left margin."""
+    label = node.findtext('span', '')
+    p = write(doc.add_paragraph(), label + ' ')
+    fmt = p.paragraph_format
+    fmt.line_spacing = Mm(7)
+    fmt.tab_stops.add_tab_stop(Mm(174))
+    if question:
+        fmt.keep_together = True
+        fmt.left_indent = Mm(6.5)
+        fmt.first_line_indent = Mm(-3.2 if len(label) == 1 else -5.3)
+        fmt.space_after = Mm(1)
+    run = p.add_run(node.findtext('i', '') + '\t')
+    run.font.size = Pt(12)
+    run.italic = run.underline = True
+
+
+def task_signatures(doc, node):
+    doc.add_paragraph().paragraph_format.line_spacing = Mm(14)
+    table = grid(doc, [78, 38, 3, 56], 4)
+    for i, signer in enumerate(node):
+        row = table.rows[2 * i].cells
+        hints = table.rows[2 * i + 1].cells
+        label = fill(row[0], signer.findtext('span'), before=4 if i else 0)
+        label.paragraph_format.left_indent = Mm(5)
+        fill(row[1], '', rule=True)
+        fill(row[3], signer.findtext('div/i'), rule=True, align=Align.CENTER)
+        fill(hints[1], 'подпись, дата', size=8, align=Align.CENTER)
+        fill(hints[3], 'инициалы, фамилия', size=8, align=Align.CENTER)
+        for cell in row:
+            cell.paragraphs[0].paragraph_format.keep_with_next = True
+        for cell in hints:
+            fmt = cell.paragraphs[0].paragraph_format
+            fmt.line_spacing = Pt(9.5)
+            fmt.keep_with_next = i == 0
+
+
+def line(doc, node, labels, degree, tight=False):
     label = node.find('span')
     kind = classes(node)
     label_width = min(130, labels.get(label, 0) + 2) if label.text else 0
@@ -104,7 +141,7 @@ def line(doc, node, labels, degree):
         extra = 2 if degree else 1
     elif 'graphics' in kind:
         extra = 3
-    elif 'initial' in kind or 'discipline' in kind:
+    elif 'initial' in kind or ('discipline' in kind and not tight):
         extra = 1
     else:
         extra = 0
@@ -159,27 +196,35 @@ def front(doc, section, document, duplex):
     kind = classes(root)
     degree = any(k.startswith('degree-') for k in kind)
     assignment = any(k.endswith('assignment') for k in kind)
+    tight = 'compact' in kind
     compact = degree or 'course-project' in kind
+    approval_gap = 2 if tight else 4 if assignment else 7 if compact else 13
     for node in root:
         style = classes(node)
         if node.tag == 'header':
             write(doc.add_paragraph(), text(node), align=Align.CENTER, after=4).paragraph_format.line_spacing = Mm(7)
         elif 'approvals' in style:
-            doc.add_paragraph().paragraph_format.line_spacing = Mm(4 if assignment else 7 if compact else 13)
+            doc.add_paragraph().paragraph_format.line_spacing = Mm(approval_gap)
             approvals(doc, node)
         elif node.tag == 'h1':
             write(doc.add_paragraph(), text(node), size=15, bold=True, align=Align.CENTER,
-                  before=4 if assignment else 7 if compact else 14, after=2)
+                  before=approval_gap if assignment or compact else 14, after=2)
         elif 'line' in style:
-            if 'program' in style or 'degree' in style:
+            if not tight and ('program' in style or 'degree' in style):
                 doc.add_paragraph().paragraph_format.line_spacing = Mm(2)
-            line(doc, node, labels, degree)
+            line(doc, node, labels, degree, tight)
         elif 'hint' in style:
-            write(doc.add_paragraph(), text(node), size=8, align=Align.RIGHT, after=4)
+            write(doc.add_paragraph(), text(node), size=8, align=Align.RIGHT, after=1 if tight else 4)
         elif 'author' in style:
             doc.add_paragraph().paragraph_format.line_spacing = Mm(2 if compact else 4)
             signature(doc, node[0], node[1].findtext('i', ''))
             doc.add_paragraph().paragraph_format.line_spacing = Mm(2 if compact else 8)
+        elif 'task-deadline' in style:
+            write(doc.add_paragraph(), text(node), before=2, after=3)
+        elif 'task-entry' in style or 'task-question' in style:
+            task_line(doc, node, 'task-question' in style)
+        elif 'signatures' in style and 'course-task' in kind:
+            task_signatures(doc, node)
         elif 'signatures' in style:
             for child in node:
                 if 'signature' in classes(child):
@@ -193,7 +238,8 @@ def front(doc, section, document, duplex):
         elif 'assignment-back' in style:
             write(doc.add_paragraph(), text(node), after=2).paragraph_format.page_break_before = True
         elif 'prompt' in style:
-            write(doc.add_paragraph(), text(node), before=1, after=1).paragraph_format.keep_with_next = True
+            before = 3 if 'course-task' in kind else 1
+            write(doc.add_paragraph(), text(node), before=before, after=1).paragraph_format.keep_with_next = True
         elif 'city' in style:
             city(section, text(node))
         else:
