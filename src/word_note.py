@@ -9,9 +9,10 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH as Align, WD_TAB_ALIGNMENT, WD_TAB
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.shared import Mm, Pt, RGBColor
-from weasyprint.formatting_structure.boxes import ReplacedBox
+from weasyprint.formatting_structure.boxes import ReplacedBox, TableBox
 
 from forms import note_cells
+from references import table_continuation
 
 
 def px(value):
@@ -191,6 +192,14 @@ def classes(node):
     return node.get('class', '').split()
 
 
+def marker_gap(p, font):
+    # A 10 pt en space is 5 pt wide, like the CSS margin on list markers.
+    # An ordinary space would stretch with a justified line.
+    gap = p.add_run('\u2002')
+    gap.font.name = font
+    gap.font.size = Pt(10)
+
+
 class Note:
     """Read the unsplit HTML tree. Word owns paragraph and table pagination."""
     def __init__(self, doc, document, offset, font):
@@ -204,6 +213,7 @@ class Note:
             style.font.size = Pt(14)
             style.font.bold = False
         self.images = {}
+        self.tables = {}
         self.bookmarks = {}
         for page_no, page in enumerate(document.pages, offset + 1):
             for name in page.anchors:
@@ -211,6 +221,8 @@ class Note:
             for box in page._page_box.descendants():
                 if isinstance(box, ReplacedBox):
                     self.images[box.element] = box
+                elif isinstance(box, TableBox):
+                    self.tables.setdefault(box.element, []).append(box)
         self.new_page = False
         self.started = False
 
@@ -257,6 +269,9 @@ class Note:
         for child in node:
             if child.tag == 'br':
                 p.add_run().add_break()
+            elif child.tag in ('ul', 'ol'):
+                self.list_items(child, (p.paragraph_format.left_indent or 0) + Mm(12.5))
+                continue
             elif child in self.images:
                 picture(p, self.images[child])
             elif child.tag == 'img':
@@ -284,8 +299,17 @@ class Note:
                     self.inline(p, child, size, italic or emphasis,
                                 child.tag if child.tag in ('sub', 'sup') else script)
                 if 'list-marker' in classes(child):
-                    text(' ')
-            text(child.tail)
+                    marker_gap(p, self.font)
+            if node.tag != 'li' or (child.tail or '').strip():
+                text(child.tail)
+
+    def list_items(self, node, indent=0):
+        for i, li in enumerate(node.findall('li'), 1):
+            p = self.paragraph(li)
+            p.paragraph_format.left_indent = indent
+            p.add_run('–' if node.tag == 'ul' else f'{li.get("data-letter", i)})')
+            marker_gap(p, self.font)
+            self.inline(p, li)
 
     def contents(self, node):
         # Keep a result for readers that do not calculate fields on open.
@@ -326,26 +350,56 @@ class Note:
         rows = list(node.iter('tr'))
         if not rows:
             return
-        if rows[0].find('td[@data-sto-number]') is not None:
-            caption = rows.pop(0).find('td/p')
-            if caption is not None:
-                p = self.paragraph(caption, indent=False)
-                p.paragraph_format.keep_with_next = True
-                self.inline(p, caption)
-        if not rows:
+        fragments = self.tables.get(node, [])
+        widths = fragments[0].column_widths if fragments else []
+        title = rows[0].find('td[@data-sto-number]')
+        if title is None:
+            if self.new_page:
+                self.paragraph(node).paragraph_format.line_spacing = Pt(1)
+            self.table_part(rows, widths, together=False)
             return
-        if self.new_page:
-            self.paragraph(node).paragraph_format.line_spacing = Pt(1)
+
+        caption = rows.pop(0).find('td/p')
+        # Use the first body row of each PDF fragment as a break point. Map
+        # back to the original rows so repeated headers never duplicate data.
+        headings = node.findall('thead/tr')[1:]
+        data = rows[len(headings):]
+        starts = {row.element for fragment in fragments[1:] for group in fragment.children
+                  if group.element_tag == 'tbody' for row in group.children[:1]}
+        cuts = [0] + [i for i, row in enumerate(data) if i and row in starts] + [len(data)]
+        for i, (start, end) in enumerate(zip(cuts, cuts[1:])):
+            self.new_page = self.new_page or i > 0
+            p = self.paragraph(caption if i == 0 else node, indent=False)
+            p.paragraph_format.keep_with_next = True
+            if i == 0:
+                self.inline(p, caption)
+            else:
+                p.add_run(table_continuation(title.get('data-sto-number'), last=end == len(data)))
+            self.table_part(headings + data[start:end], widths, together=True)
+
+    def table_part(self, rows, widths, *, together):
         self.started = True
         columns = max(sum(int(c.get('colspan', 1)) for c in r) for r in rows)
         table = self.doc.add_table(rows=len(rows), cols=columns)
         table.style = 'Table Grid'
-        for row, tr in zip(table.rows, rows):
+        # Word otherwise gives every column an equal preferred width. Keep
+        # auto-fit on so a later edit can still expand a column.
+        if len(widths) == columns:
+            for column, width in zip(table.columns, widths):
+                column.width = px(width)
+        margins = element('w:tblCellMar')
+        for side in ('left', 'right'):
+            margins.append(element('w:' + side, type='dxa', w=Pt(4).twips))
+        table._tbl.tblPr.insert_element_before(margins, 'w:tblLook')
+        for n, (row, tr) in enumerate(zip(table.rows, rows)):
             props = row._tr.get_or_add_trPr()
             props.append(element('w:cantSplit'))
             if tr.find('th') is not None:
                 props.append(element('w:tblHeader'))
             cells = row.cells
+            if len(widths) == columns:
+                for cell, width in zip(cells, widths):
+                    cell.width = px(width)
             index = 0
             for source in tr:
                 cell = cells[index]
@@ -354,6 +408,7 @@ class Note:
                     cell = cell.merge(cells[index + span - 1])
                 index += span
                 p = cell.paragraphs[0]
+                p.paragraph_format.keep_with_next = together and n < len(rows) - 1
                 p.paragraph_format.line_spacing = 1.15
                 p.paragraph_format.space_before = p.paragraph_format.space_after = Pt(2)
                 self.inline(p, source, 12, source.tag == 'th')
@@ -372,10 +427,7 @@ class Note:
         elif tag == 'table':
             self.table(node)
         elif tag in ('ol', 'ul'):
-            for i, li in enumerate(node.findall('li'), 1):
-                p = self.paragraph(li)
-                p.add_run('– ' if tag == 'ul' else f'{li.get("data-letter", i)}) ')
-                self.inline(p, li)
+            self.list_items(node)
         elif tag in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6'):
             center = tag == 'h1' and not node.get('id', '').startswith('sec:')
             p = self.paragraph(node, center=center, heading=int(tag[1]))

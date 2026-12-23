@@ -137,6 +137,32 @@ class WordExport(unittest.TestCase):
         self.assertEqual(note.paragraphs[1].text, 'Цель работы')
         self.assertTrue(note.paragraphs[1].runs[0].bold)
 
+    def test_column_widths_and_list_spacing(self):
+        source = self.root / 'layout.md'
+        source.write_text(
+            'Результаты\n{: #tab:results}\n\n'
+            '| № | Ситуация | Проверяемый результат |\n|---|---|---|\n'
+            '| 1 | Рабочая станция | Монитор подключён и работает с заданной частотой |\n\n'
+            'а) Образец\n\n- Пункт\n    - Вложение\n\n# Список\n\n1. Первый\n2. Второй\n\n'
+            'Источник [@book].\n\n```sto-bibliography\n{"book": "Книга"}\n```\n', encoding='utf-8')
+        word = source.with_suffix('.docx')
+        self.convert(source, word)
+        doc = Document(word)
+        table, = doc.tables
+        widths = [col.width.mm for col in table.columns]
+        self.assertLess(widths[0], 15)
+        self.assertLess(widths[1], widths[2])
+        self.assertAlmostEqual(sum(widths), 175, delta=1)
+        for row in table.rows:
+            self.assertEqual([c.width.mm for c in row.cells], widths)
+        self.assertTrue(table.rows[0].cells[0].paragraphs[0].paragraph_format.keep_with_next)
+        self.assertFalse(table.rows[-1].cells[0].paragraphs[0].paragraph_format.keep_with_next)
+        marked = [p for p in doc.paragraphs if '\u2002' in p.text]
+        self.assertEqual([p.text.split('\u2002')[0] for p in marked], ['а)', '–', '–', '1)', '2)', '1)'])
+        for p in marked:
+            gap, = [r for r in p.runs if r.text == '\u2002']
+            self.assertEqual(gap.font.size.pt, 10)
+
     def test_long_table_and_text(self):
         source = self.root / 'long.md'
         source.write_text(
@@ -148,14 +174,26 @@ class WordExport(unittest.TestCase):
         word = source.with_suffix('.docx')
         self.convert(source, word)
         doc = Document(word)
-        self.assertEqual(len(doc.tables), 1)
-        self.assertIn('w:tblHeader', doc.tables[0].rows[0]._tr.xml)
-        self.assertEqual([row.cells[1].text for row in doc.tables[0].rows[1:]],
+        self.assertGreaterEqual(len(doc.tables), 3)
+        captions = [p for p in doc.paragraphs if 'таблиц' in p.text.lower()]
+        self.assertEqual([p.text for p in captions],
+                         ['Таблица 1 – Показатели'] + ['Продолжение таблицы 1'] * (len(doc.tables) - 2)
+                         + ['Окончание таблицы 1'])
+        for p in captions[1:]:
+            self.assertTrue(p.paragraph_format.page_break_before)
+        for table in doc.tables:
+            self.assertIn('w:tblHeader', table.rows[0]._tr.xml)
+            self.assertEqual(table.cell(0, 0).text, 'Параметр')
+        self.assertEqual([row.cells[1].text for table in doc.tables for row in table.rows[1:]],
                          list(map(str, range(110))))
         self.assertEqual(sum(p.text.startswith('Разработка') for p in doc.paragraphs), 16)
         self.assertFalse(list(doc.element.iter(qn('w:br'))))
         self.assertFalse(list(doc.inline_shapes))
         if os.environ.get('STO_TEST_LIBREOFFICE'):
             with self.render_word(word) as actual:
-                self.assertEqual(sum(p.get_textpage().get_text_bounded().count('Позиция')
-                                     for p in actual), 110)
+                pages = [p.get_textpage().get_text_bounded() for p in actual]
+                parts = [text for text in pages if 'Позиция' in text]
+                self.assertEqual(len(parts), len(captions))
+                for caption, part in zip(captions, parts):
+                    self.assertIn(caption.text, part)
+                self.assertEqual(sum(t.count('Позиция') for t in parts), 110)

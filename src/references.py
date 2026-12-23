@@ -13,6 +13,11 @@ NAMES = {"fig": "рисунок", "tab": "таблица", "eq": "формула
 KEY = r"[\w.-]+"
 
 
+def table_continuation(number, *, last):
+    prefix = "Окончание" if last else "Продолжение"
+    return f"{prefix} таблицы {number}"
+
+
 class ReferenceToken(InlineProcessor):
     def handleMatch(self, match, data):
         return ET.Element("sto-ref", value=match[1]), match.start(), match.end()

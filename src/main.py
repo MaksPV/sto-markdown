@@ -26,7 +26,7 @@ from weasyprint.text.fonts import FontConfiguration
 from diagrams import prepare_diagrams
 from inputs import extract_inputs
 from links import validate_links
-from references import install_references
+from references import install_references, table_continuation
 from typography import normalize_dashes
 from project_sheets import drawing, extract_sheets, inventory
 from work_types import WORKS, document_type, lab_title
@@ -282,13 +282,12 @@ def label_table_fragments(document):
 
     for number, cells in fragments.items():
         for cell in cells[1:]:
-            prefix = "Окончание" if cell is cells[-1] else "Продолжение"
             # Repeated headers can share Pango layouts. Keep the first intact.
             paragraph = cell.children[0]
             line = paragraph.children[0]
             title = copy(next(box for box in line.descendants() if isinstance(box, TextBox)))
             title.pango_layout = copy(title.pango_layout)
-            title.pango_layout.text = title.text = f"{prefix} таблицы {number}"
+            title.pango_layout.text = title.text = table_continuation(number, last=cell is cells[-1])
             line.children = [title]
             paragraph.children = [line]
 
