@@ -372,6 +372,29 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(editor.edit.font().pointSize(), size)
         self.assertEqual(editor.edit.toPlainText(), source)
 
+    def test_export_docx_draft(self):
+        from unittest.mock import patch
+        from PySide6.QtCore import QTimer
+        from docx import Document
+
+        editor = self.window
+        editor.edit.setPlainText("# Глава\n\nНесохранённый текст.")
+
+        def select_word():
+            options = self.app.activeModalWidget()
+            options.format_box.setCurrentText("DOCX")
+            options.parts["title"].setChecked(False)
+            options.parts["assignment"].setChecked(False)
+            options.accept()
+
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "Черновик.docx"
+            QTimer.singleShot(0, select_word)
+            with patch("editor.choose_targets", return_value={"combined": target}) as choose:
+                editor.export()
+            self.assertTrue(choose.call_args.args[2]["note"].endswith("-ПЗ.docx"))
+            self.assertIn("Несохранённый текст.", [p.text for p in Document(target).paragraphs])
+
     def test_export_selected_pdf_parts(self):
         from unittest.mock import patch
         from PySide6.QtCore import QTimer

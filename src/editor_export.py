@@ -1,4 +1,4 @@
-"""Export selected parts of the current draft as PDF."""
+"""Export selected parts of the current draft as PDF or DOCX."""
 
 from pathlib import Path
 import re
@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import QEventLoop, QProcess, Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QMessageBox,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QMessageBox,
     QProgressDialog, QRadioButton, QVBoxLayout,
 )
 
@@ -37,8 +37,11 @@ def proposed_names(text):
 class ExportOptions(QDialog):
     def __init__(self, parent, *, lab=False, sheets=False):
         super().__init__(parent)
-        self.setWindowTitle("Экспорт PDF")
+        self.setWindowTitle("Экспорт")
         layout = QVBoxLayout(self)
+        self.format_box = QComboBox()
+        self.format_box.addItems(["PDF", "DOCX"])
+        layout.addWidget(self.format_box)
         self.parts = {}
         for part, (label, _) in PDF_PARTS.items():
             if part in ("inventory", "drawings") and not sheets:
@@ -49,8 +52,8 @@ class ExportOptions(QDialog):
             box.setChecked(True)
             layout.addWidget(box)
             self.parts[part] = box
-        self.combined = QRadioButton("Один PDF")
-        self.separate = QRadioButton("Отдельный PDF для каждой части")
+        self.combined = QRadioButton("Один файл")
+        self.separate = QRadioButton("Отдельный файл для каждой части")
         self.combined.setChecked(True)
         layout.addSpacing(8)
         layout.addWidget(self.combined)
@@ -71,27 +74,29 @@ class ExportOptions(QDialog):
 
 
 def choose_targets(parent, base, names, parts, split):
+    suffix = Path(names[parts[0]]).suffix
+    fmt = suffix[1:].upper()
     if split and len(parts) > 1:
-        directory = QFileDialog.getExistingDirectory(parent, "Папка для файлов PDF", str(base))
+        directory = QFileDialog.getExistingDirectory(parent, f"Папка для файлов {fmt}", str(base))
         if not directory:
             return {}
         targets = {part: Path(directory) / names[part] for part in parts}
         existing = [path.name for path in targets.values() if path.exists()]
         if existing and QMessageBox.question(
-                parent, "Заменить файлы PDF?", "\n".join(existing),
+                parent, f"Заменить файлы {fmt}?", "\n".join(existing),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return {}
         return targets
 
     suggested = "note" if "note" in parts else parts[0]
-    dialog = QFileDialog(parent, "Сохранить PDF", str(base / names[suggested]), "PDF (*.pdf)")
+    dialog = QFileDialog(parent, f"Сохранить {fmt}", str(base / names[suggested]), f"{fmt} (*{suffix})")
     dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
-    dialog.setDefaultSuffix("pdf")
+    dialog.setDefaultSuffix(suffix[1:])
     if not dialog.exec():
         return {}
     target = Path(dialog.selectedFiles()[0])
-    if target.suffix.lower() != ".pdf":
-        raise ValueError("Укажите расширение .pdf.")
+    if target.suffix.lower() != suffix:
+        raise ValueError(f"Укажите расширение {suffix}.")
     return {"combined": target}
 
 
@@ -105,8 +110,8 @@ def run_converter(parent, converter, arguments):
             loop.quit()
 
     process.errorOccurred.connect(quit_if_failed)
-    progress = QProgressDialog("Сборка PDF…", "Отмена", 0, 0, parent)
-    progress.setWindowTitle("Экспорт PDF")
+    progress = QProgressDialog("Сборка документа…", "Отмена", 0, 0, parent)
+    progress.setWindowTitle("Экспорт")
     progress.setWindowModality(Qt.WindowModal)
     progress.setAutoClose(False)
     progress.canceled.connect(process.kill)
@@ -121,7 +126,7 @@ def run_converter(parent, converter, arguments):
             raise ValueError(f"Не удалось запустить конвертер\n{process.errorString()}")
         if process.exitCode() or process.exitStatus() != QProcess.NormalExit:
             errors = bytes(process.readAllStandardError()).decode("utf-8", errors="replace").strip()
-            raise ValueError(errors or "Ошибка сборки PDF.")
+            raise ValueError(errors or "Ошибка сборки документа.")
         return True
     finally:
         progress.close()
@@ -133,19 +138,21 @@ def build_export(parent, converter, text, base, flags, parts, targets):
     """Render into the destination filesystem, then install the finished files."""
     for target in targets.values():
         if target.is_symlink() or target.is_dir():
-            raise ValueError(f"Нельзя сохранить PDF по пути {target}.")
-    directory = next(iter(targets.values())).parent
+            raise ValueError(f"Нельзя сохранить файл по пути {target}.")
+    first = next(iter(targets.values()))
+    directory = first.parent
+    suffix = first.suffix.lower()
     with TemporaryDirectory(prefix=".sto-export-", dir=directory, ignore_cleanup_errors=True) as temp:
         staging = Path(temp)
         snapshot = staging / "draft.md"
         snapshot.write_text(text, encoding="utf-8")
         arguments = [str(snapshot), "--base-dir", str(base), "--pdf-parts", *parts, *flags]
         if "combined" in targets:
-            arguments += ["-o", str(staging / "combined.pdf")]
+            arguments += ["-o", str(staging / f"combined{suffix}")]
         else:
-            arguments += ["--split-pdf", "-o", str(staging)]
+            arguments += [f"--split-{suffix[1:]}", "-o", str(staging)]
         if not run_converter(parent, converter, arguments):
             return False
         for part, target in targets.items():
-            (staging / f"{part}.pdf").replace(target)
+            (staging / f"{part}{suffix}").replace(target)
     return True

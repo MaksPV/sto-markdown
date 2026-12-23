@@ -94,7 +94,7 @@ class Editor(QMainWindow):
         for label, slot, key in [
             ("Новый", self.new, "Ctrl+N"), ("Открыть", self.open_file, "Ctrl+O"),
             ("Сохранить", self.save, "Ctrl+S"), ("Копия…", self.save_as, "Ctrl+Shift+S"),
-            ("Перечитать", self.reload, "F5"), ("Экспорт PDF", self.export, "Ctrl+P"),
+            ("Перечитать", self.reload, "F5"), ("Экспорт PDF/DOCX", self.export, "Ctrl+P"),
         ]:
             files.addAction(label, slot).setShortcut(key)
         files.addSeparator()
@@ -710,6 +710,8 @@ class Editor(QMainWindow):
             options = ExportOptions(self, lab=lab, sheets="drawings" in names)
             options.duplex.setChecked(not lab and self.flags["--duplex"].isChecked())
             accepted = options.exec()
+            fmt = options.format_box.currentText()
+            names = {key: str(Path(name).with_suffix("." + fmt.lower())) for key, name in names.items()}
             parts = options.selected()
             split = options.separate.isChecked()
             duplex = options.duplex.isChecked()
@@ -726,7 +728,7 @@ class Editor(QMainWindow):
                 flags.append("--strict-refs")
             if build_export(self, CONVERTER, text, base, flags, parts, targets):
                 result = next(iter(targets.values()))
-                message = str(result) if len(targets) == 1 else f"{len(targets)} PDF • {result.parent}"
+                message = str(result) if len(targets) == 1 else f"{len(targets)} {fmt} • {result.parent}"
                 self.statusBar().showMessage(f"Сохранено • {message}")
         except (OSError, ValueError) as exc:
             self.error(exc)

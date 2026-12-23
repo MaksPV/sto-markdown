@@ -176,60 +176,76 @@ def form(d, questions, *, assignment, duplex=False):
         </section>"""
 
 
+def note_cells(d, first):
+    """Формы 2 и 2а для PDF и Word. Координаты и размеры в миллиметрах."""
+    for y in (0, 5, 10):
+        for x, w, label in [(0, 9, "Изм."), (9, 11, "Лист"), (20, 25, "№ докум."),
+                            (45, 15, "Подп."), (60, 10, "Дата")]:
+            yield x, y, w, 5, label if y == 10 else "", ""
+    if not first:
+        yield 70, 0, 105, 15, d["pz"], "code"
+        yield 175, 0, 10, 5, "Лист", ""
+        yield 175, 5, 10, 10, "", "sheet"
+        return
+    for i, (role, key) in enumerate([("Разраб.", "author"), ("Пров.", "supervisor"),
+                                     ("", ""), ("Н. контр.", "controller"), ("Утв.", "head")]):
+        y = 15 + i * 5
+        surname = re.sub(r"\b[А-ЯЁA-Z]\.\s*", "", d.get(key, "")).strip().split(" ")[0]
+        yield 0, y, 20, 5, role, ""
+        yield 20, y, 25, 5, surname, ""
+        yield 45, y, 15, 5, "", ""
+        yield 60, y, 10, 5, "", ""
+    topic = d["short_topic"] or d["topic"]
+    yield 70, 0, 115, 15, d["pz"], "code"
+    yield 70, 15, 61, 25, (topic + "<br>" if topic else "") + d["doc_title"], "caption"
+    yield 131, 15, 15, 5, "Лит.", ""
+    yield 146, 15, 15, 5, "Лист", ""
+    yield 161, 15, 24, 5, "Листов", ""
+    for x in (131, 136, 141):
+        yield x, 20, 5, 5, "", ""
+    yield 146, 20, 15, 5, "1", ""
+    yield 161, 20, 24, 5, "", "total"
+    yield 131, 25, 54, 15, stamp_group(d), "group"
+
+
+def stamp_group(d):
+    return ", ".join(filter(None, [d["department_short"] or d["department"],
+                                   "гр. " + d["group"] if d["group"] else ""]))
+
+
 def stamps(d, *, drawing=False):
     """Формы 2 и 2а. Размеры ячеек в миллиметрах, отсчёт от левого верхнего угла."""
     def cell(x, y, w, h, content="", cls=""):
         return (f'<div class="cell {cls}" style="left:{x}mm;top:{y}mm;width:{w}mm;'
                 f'height:{h}mm"><span>{content}</span></div>')
 
-    changes = ""
-    for y in (0, 5, 10):
-        for x, w, label in [(0, 9, "Изм."), (9, 11, "Лист"), (20, 25, "№ докум."),
-                            (45, 15, "Подп."), (60, 10, "Дата")]:
-            changes += cell(x, y, w, 5, label if y == 10 else "")
-    names = ""
-    for i, (role, key) in enumerate([("Разраб.", "author"), ("Пров.", "supervisor"),
-                                     ("", ""), ("Н. контр.", "controller"), ("Утв.", "head")]):
-        y = 15 + i * 5
-        surname = re.sub(r"\b[А-ЯЁA-Z]\.\s*", "", d.get(key, "")).strip().split(" ")[0]
-        names += cell(0, y, 20, 5, role) + cell(20, y, 25, 5, surname)
-        names += cell(45, y, 15, 5) + cell(60, y, 10, 5)
-    group = ", ".join(filter(None, [d["department_short"] or d["department"],
-                                     "гр. " + d["group"] if d["group"] else ""]))
+    if not drawing:
+        return "".join(f'<div class="stamp {name}">'
+                       + "".join(cell(*spec) for spec in note_cells(d, first)) + "</div>"
+                       for first, name in [(True, "first"), (False, "next")])
+
+    group = stamp_group(d)
     topic = d["short_topic"] or d["topic"]
-    caption = f'{topic}<br>{d["doc_title"]}' if topic else d["doc_title"]
-    if drawing:
-        # Основная надпись графического листа, 185 × 55 мм.
-        roles = [("Разраб.", "author"), ("Пров.", "supervisor"), ("Т. контр.", ""),
-                 ("", ""), ("Н. контр.", "controller"), ("Утв.", "head")]
-        sign = ""
-        for i, (role, key) in enumerate(roles):
-            y = 25 + i * 5
-            name = re.sub(r"\b[А-ЯЁA-Z]\.\s*", "", d.get(key, "")).strip().split(" ")[0]
-            sign += cell(0, y, 17, 5, role) + cell(17, y, 23, 5, name)
-            sign += cell(40, y, 15, 5) + cell(55, y, 10, 5)
-        grid = "".join(cell(x, y, w, 5, title if y == 20 else "")
-                       for y in range(0, 25, 5)
-                       for x, w, title in [(0, 7, "Изм."), (7, 10, "Лист"), (17, 23, "№ докум."),
-                                           (40, 15, "Подп."), (55, 10, "Дата")])
-        return f"""<div class="stamp first">{grid}{sign}
-          {cell(65,0,120,15,d["pz"],"code")}{cell(65,15,70,25,topic,"caption")}
-          {cell(65,40,70,15)}{cell(135,15,15,5,"Лит.")}{cell(150,15,17,5,"Масса")}
-          {cell(167,15,18,5,"Масштаб")}{cell(135,20,5,10)}{cell(140,20,5,10)}
-          {cell(145,20,5,10)}{cell(150,20,17,10)}{cell(167,20,18,10)}
-          {cell(135,30,20,5,"Лист 1")}{cell(155,30,30,5,"Листов 1")}
-          {cell(135,35,50,20,group,"group")}</div>"""
-    return f"""<div class="stamp first">{changes}{names}
-        {cell(70, 0, 115, 15, d["pz"], "code")}
-        {cell(70, 15, 61, 25, caption, "caption")}
-        {cell(131, 15, 15, 5, "Лит.")}{cell(146, 15, 15, 5, "Лист")}{cell(161, 15, 24, 5, "Листов")}
-        {cell(131, 20, 5, 5)}{cell(136, 20, 5, 5)}{cell(141, 20, 5, 5)}
-        {cell(146, 20, 15, 5, "1")}{cell(161, 20, 24, 5, "", "total")}
-        {cell(131, 25, 54, 15, group, "group")}
-        </div><div class="stamp next">{changes}
-        {cell(70, 0, 105, 15, d["pz"], "code")}
-        {cell(175, 0, 10, 5, "Лист")}{cell(175, 5, 10, 10, "", "sheet")}
-        </div>"""
+    # Основная надпись графического листа, 185 × 55 мм.
+    roles = [("Разраб.", "author"), ("Пров.", "supervisor"), ("Т. контр.", ""),
+             ("", ""), ("Н. контр.", "controller"), ("Утв.", "head")]
+    sign = ""
+    for i, (role, key) in enumerate(roles):
+        y = 25 + i * 5
+        name = re.sub(r"\b[А-ЯЁA-Z]\.\s*", "", d.get(key, "")).strip().split(" ")[0]
+        sign += cell(0, y, 17, 5, role) + cell(17, y, 23, 5, name)
+        sign += cell(40, y, 15, 5) + cell(55, y, 10, 5)
+    grid = "".join(cell(x, y, w, 5, title if y == 20 else "")
+                   for y in range(0, 25, 5)
+                   for x, w, title in [(0, 7, "Изм."), (7, 10, "Лист"), (17, 23, "№ докум."),
+                                       (40, 15, "Подп."), (55, 10, "Дата")])
+    return f"""<div class="stamp first">{grid}{sign}
+      {cell(65,0,120,15,d["pz"],"code")}{cell(65,15,70,25,topic,"caption")}
+      {cell(65,40,70,15)}{cell(135,15,15,5,"Лит.")}{cell(150,15,17,5,"Масса")}
+      {cell(167,15,18,5,"Масштаб")}{cell(135,20,5,10)}{cell(140,20,5,10)}
+      {cell(145,20,5,10)}{cell(150,20,17,10)}{cell(167,20,18,10)}
+      {cell(135,30,20,5,"Лист 1")}{cell(155,30,30,5,"Листов 1")}
+      {cell(135,35,50,20,group,"group")}</div>"""
 
 
 def diploma_form(d, questions, *, assignment):

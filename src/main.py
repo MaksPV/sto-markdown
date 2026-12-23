@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Конвертер Markdown → PDF по стандарту ТГТУ (СТО 07-2017)
+Конвертер Markdown → PDF/DOCX по стандарту ТГТУ (СТО 07-2017)
 
 Пояснительная записка курсовой работы:
   - Титульный лист и задание — рамка без таблицы
@@ -42,14 +42,17 @@ MERMAID_RENDERER = BASE_DIR / "render_mermaid.mjs"
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Конвертер Markdown → PDF (пояснительная записка, СТО 07-2017)"
+        description="Конвертер Markdown → PDF/DOCX (пояснительная записка, СТО 07-2017)"
     )
     parser.add_argument("input", type=str, help="Входной файл Markdown (.md)")
     parser.add_argument("-o", "--output", type=str, default=None,
-                        help="Выходной файл PDF (по умолчанию: <имя_входного>.pdf)")
+                        help="Выходной файл PDF или DOCX (по умолчанию: <имя_входного>.pdf)")
     parser.add_argument("--base-dir", type=Path, help=argparse.SUPPRESS)
-    parser.add_argument("--pdf-parts", nargs="+", choices=PDF_PARTS, help=argparse.SUPPRESS)
+    parser.add_argument("--parts", "--pdf-parts", dest="pdf_parts", nargs="+", choices=PDF_PARTS,
+                        help="Выбор частей документа, например --parts note для отдельной ПЗ")
     parser.add_argument("--split-pdf", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--split-docx", action="store_true",
+                        help="Сохранить части отдельными DOCX в папке -o")
     parser.add_argument("--preview-map", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--css", type=str, default=None, help="Пользовательский CSS файл")
     parser.add_argument("--toc", action=argparse.BooleanOptionalAction,
@@ -96,8 +99,11 @@ def parse_args():
         args.pdf_parts.append("note")
         if args.sheets and args.full:
             args.pdf_parts.extend(["inventory", "drawings"])
-    if args.split_pdf and not args.output:
-        parser.error("--split-pdf требует папку вывода через -o")
+    if args.split_pdf and args.split_docx:
+        parser.error("Выберите один формат экспорта.")
+    args.split = args.split_pdf or args.split_docx
+    if args.split and not args.output:
+        parser.error("Раздельный экспорт требует папку вывода через -o")
     if args.assignment_duplex and "assignment" not in args.pdf_parts:
         parser.error("--assignment-duplex требует --full или --assignment-page")
     if args.page_offset < 0:
@@ -297,7 +303,7 @@ def main():
     fonts = FontConfiguration()
     documents = {}
     front_count = 0
-    print_offset = args.page_offset if not args.split_pdf else 0
+    print_offset = args.page_offset if not args.split else 0
     selected = set(args.pdf_parts)
     with_list = "inventory" in selected
     project_css = load_css(STYLES_DIR / "project.css", args.font_family, args.no_hyphens)
@@ -313,7 +319,7 @@ def main():
                 inventory_offset = print_offset
                 documents[part] = render_inventory({})
                 front_count += len(documents[part].pages)
-                if not args.split_pdf:
+                if not args.split:
                     print_offset += len(documents[part].pages)
             continue
         if part not in selected and not with_list:
@@ -337,7 +343,7 @@ def main():
         if part not in selected:
             continue
         front_count += len(document.pages)
-        if not args.split_pdf:
+        if not args.split:
             print_offset += len(document.pages)
 
     if "note" in selected or with_list:
@@ -358,7 +364,7 @@ def main():
         note = render(body, css, str(base), fonts, framed=not args.lab,
                       duplex=args.duplex, preceding_pages=print_offset)
         documents["note"] = note
-        if not args.split_pdf and "note" in selected:
+        if not args.split and "note" in selected:
             print_offset += len(note.pages)
 
     if with_list:
@@ -382,13 +388,24 @@ def main():
         documents["drawings"] = doc.copy(pages)
     documents = {k: v for k, v in documents.items() if k in selected}
 
-    if args.split_pdf:
+    docx = args.split_docx or (not args.split and Path(output).suffix.lower() == ".docx")
+
+    def save(parts, target):
+        if docx:
+            from word_export import write_docx
+            write_docx(parts, target, fields, args.page_offset + front_count,
+                       args.duplex, args.font_family)
+        else:
+            pages = [page for document in parts.values() for page in document.pages]
+            next(reversed(parts.values())).copy(pages).write_pdf(target)
+
+    if args.split:
+        suffix = ".docx" if docx else ".pdf"
+        Path(output).mkdir(parents=True, exist_ok=True)
         for part, document in documents.items():
-            document.write_pdf(Path(output) / f"{part}.pdf")
+            save({part: document}, Path(output) / (part + suffix))
     else:
-        pages = [page for document in documents.values() for page in document.pages]
-        document = next(reversed(documents.values()))
-        document.copy(pages).write_pdf(output)
+        save(documents, output)
     if args.preview_map:
         from preview_map import positions
         try:
